@@ -38,6 +38,10 @@ class WorkbookSerializer {
       kKeyId: workbook.id,
       kKeyTitle: workbook.title,
       kKeyActiveSheet: workbook.activeSheetIndex,
+      'calculationMode': workbook.calculationMode.name,
+      'definedNames': workbook.definedNames
+          .map((definedName) => definedName.toJson())
+          .toList(growable: false),
       kKeySheets: workbook.sheets.map(_worksheetToJson).toList(),
     };
   }
@@ -52,6 +56,12 @@ class WorkbookSerializer {
       kKeyId: sheet.id,
       kKeyName: sheet.name,
       kKeyCells: cells,
+      'pageSetup': sheet.pageSetup.toJson(),
+      'viewGridlines': sheet.showGridlines,
+      'viewHeadings': sheet.showHeadings,
+      'viewFormulaBar': sheet.showFormulaBar,
+      'viewZoomFactor': sheet.zoomFactor,
+      'showFormulas': sheet.showFormulas,
     };
 
     // Only write custom dimensions if present
@@ -70,6 +80,57 @@ class WorkbookSerializer {
     }
     if (sheet.frozenCols > 0) {
       json['frozenCols'] = sheet.frozenCols;
+    }
+    if (sheet.conditionalRules.isNotEmpty) {
+      json['conditionalRules'] = sheet.conditionalRules
+          .map((r) => r.toJson())
+          .toList();
+    }
+    if (sheet.mergedRanges.isNotEmpty) {
+      json['mergedRanges'] = sheet.mergedRanges
+          .map(
+            (m) => {
+              'topRow': m.topRow,
+              'bottomRow': m.bottomRow,
+              'leftCol': m.leftCol,
+              'rightCol': m.rightCol,
+            },
+          )
+          .toList();
+    }
+    if (sheet.tables.isNotEmpty) {
+      json['tables'] = sheet.tables.map((t) => t.toJson()).toList();
+    }
+    if (sheet.charts.isNotEmpty) {
+      json['charts'] = sheet.charts.map((c) => c.toJson()).toList();
+    }
+    if (sheet.pictures.isNotEmpty) {
+      json['pictures'] = sheet.pictures.map((p) => p.toJson()).toList();
+    }
+    if (sheet.shapes.isNotEmpty) {
+      json['shapes'] = sheet.shapes.map((s) => s.toJson()).toList();
+    }
+    if (sheet.hyperlinks.isNotEmpty) {
+      json['hyperlinks'] = sheet.hyperlinks.values
+          .map((h) => h.toJson())
+          .toList();
+    }
+    if (sheet.notes.isNotEmpty) {
+      json['notes'] = sheet.notes.values.map((n) => n.toJson()).toList();
+    }
+    if (sheet.comments.isNotEmpty) {
+      json['comments'] = sheet.comments.values
+          .map((comment) => comment.toJson())
+          .toList();
+    }
+    if (sheet.validationRules.isNotEmpty) {
+      json['validationRules'] = sheet.validationRules
+          .map((r) => r.toJson())
+          .toList();
+    }
+    final filter = sheet.filter;
+    if (filter is WorksheetFilter) {
+      json['filter'] = filter.toJson();
     }
 
     return json;
@@ -143,6 +204,9 @@ class WorkbookSerializer {
     }
     if (s.borders != CellBorders.none) {
       j[kKeyBorders] = _bordersToJson(s.borders);
+    }
+    if (!s.isLocked) {
+      j['isLocked'] = false;
     }
     return j;
   }
@@ -218,8 +282,12 @@ class WorkbookSerializer {
 
   Workbook _workbookFromJson(Map<String, dynamic> json) {
     final id = _requireString(json, kKeyId, 'workbook.id');
-    final title = json[kKeyTitle] as String? ?? 'Untitled.gsheet';
+    final title = json[kKeyTitle] as String? ?? 'Book1.xlsx';
     final activeSheetIndex = json[kKeyActiveSheet] as int? ?? 0;
+    final calculationMode = CalculationMode.values.firstWhere(
+      (mode) => mode.name == json['calculationMode'],
+      orElse: () => CalculationMode.automatic,
+    );
 
     final sheetsRaw = json[kKeySheets];
     if (sheetsRaw is! List || sheetsRaw.isEmpty) {
@@ -236,7 +304,29 @@ class WorkbookSerializer {
       sheets.add(_worksheetFromJson(s));
     }
 
-    final workbook = Workbook(id: id, title: title, initialSheets: sheets);
+    final workbook = Workbook(
+      id: id,
+      title: title,
+      calculationMode: calculationMode,
+      initialSheets: sheets,
+    );
+    final namesRaw = json['definedNames'];
+    if (namesRaw is List) {
+      for (final entry in namesRaw) {
+        if (entry is! Map<String, dynamic>) {
+          throw const WorkbookLoadException('Invalid defined name entry.');
+        }
+        try {
+          workbook.setDefinedName(DefinedName.fromJson(entry));
+        } on FormatException catch (error) {
+          throw WorkbookLoadException('Invalid defined name: $error');
+        } on ArgumentError catch (error) {
+          throw WorkbookLoadException('Invalid defined name: $error');
+        }
+      }
+    } else if (namesRaw != null) {
+      throw const WorkbookLoadException('Invalid defined names collection.');
+    }
 
     final clampedIndex = activeSheetIndex.clamp(0, sheets.length - 1);
     workbook.activeSheetIndex = clampedIndex;
@@ -248,7 +338,19 @@ class WorkbookSerializer {
     final id = _requireString(json, kKeyId, 'sheet.id');
     final name = _requireString(json, kKeyName, 'sheet.name');
 
-    final sheet = Worksheet(id: id, name: name);
+    final pageSetupJson = json['pageSetup'];
+    final sheet = Worksheet(
+      id: id,
+      name: name,
+      pageSetup: pageSetupJson is Map<String, dynamic>
+          ? PageSetupModel.fromJson(pageSetupJson)
+          : PageSetupModel(),
+      showGridlines: json['viewGridlines'] as bool? ?? true,
+      showHeadings: json['viewHeadings'] as bool? ?? true,
+      showFormulaBar: json['viewFormulaBar'] as bool? ?? true,
+      showFormulas: json['showFormulas'] as bool? ?? false,
+      zoomFactor: (json['viewZoomFactor'] as num?)?.toDouble() ?? 1.0,
+    );
 
     // Cells
     final cellsRaw = json[kKeyCells];
@@ -288,6 +390,120 @@ class WorkbookSerializer {
     final frozenCols = (json['frozenCols'] as num?)?.toInt() ?? 0;
     if (frozenRows > 0 || frozenCols > 0) {
       sheet.freezePanes(rows: frozenRows, cols: frozenCols);
+    }
+
+    final rulesJson = json['conditionalRules'];
+    if (rulesJson is List) {
+      for (final r in rulesJson) {
+        if (r is Map<String, dynamic>) {
+          sheet.addConditionalRule(ConditionalFormatRule.fromJson(r));
+        }
+      }
+    }
+
+    final mergedJson = json['mergedRanges'];
+    if (mergedJson is List) {
+      for (final m in mergedJson) {
+        if (m is Map<String, dynamic>) {
+          final top = (m['topRow'] as num?)?.toInt();
+          final bot = (m['bottomRow'] as num?)?.toInt();
+          final left = (m['leftCol'] as num?)?.toInt();
+          final right = (m['rightCol'] as num?)?.toInt();
+          if (top != null && bot != null && left != null && right != null) {
+            sheet.addMergedRange(
+              CellRange.fromBounds(
+                topRow: top,
+                bottomRow: bot,
+                leftCol: left,
+                rightCol: right,
+              ),
+            );
+          }
+        }
+      }
+    }
+
+    final tablesJson = json['tables'];
+    if (tablesJson is List) {
+      for (final t in tablesJson) {
+        if (t is Map<String, dynamic>) {
+          sheet.addTable(SheetTable.fromJson(t));
+        }
+      }
+    }
+
+    final filterJson = json['filter'];
+    if (filterJson is Map<String, dynamic>) {
+      final rangeMap = filterJson['range'];
+      if (rangeMap is Map<String, dynamic>) {
+        final filter = WorksheetFilter.fromJson(filterJson);
+        sheet.filter = filter;
+        filter.apply(sheet);
+      }
+    }
+
+    final chartsJson = json['charts'];
+    if (chartsJson is List) {
+      for (final c in chartsJson) {
+        if (c is Map<String, dynamic>) {
+          sheet.addChart(SheetChart.fromJson(c));
+        }
+      }
+    }
+
+    final picturesJson = json['pictures'];
+    if (picturesJson is List) {
+      for (final p in picturesJson) {
+        if (p is Map<String, dynamic>) {
+          sheet.addPicture(SheetPicture.fromJson(p));
+        }
+      }
+    }
+
+    final shapesJson = json['shapes'];
+    if (shapesJson is List) {
+      for (final s in shapesJson) {
+        if (s is Map<String, dynamic>) {
+          sheet.addShape(SheetShape.fromJson(s));
+        }
+      }
+    }
+
+    final hyperlinksJson = json['hyperlinks'];
+    if (hyperlinksJson is List) {
+      for (final h in hyperlinksJson) {
+        if (h is Map<String, dynamic>) {
+          sheet.setHyperlink(CellHyperlink.fromJson(h));
+        }
+      }
+    }
+
+    final notesJson = json['notes'];
+    if (notesJson is List) {
+      for (final n in notesJson) {
+        if (n is Map<String, dynamic>) {
+          sheet.setNote(CellNote.fromJson(n));
+        }
+      }
+    }
+
+    final commentsJson = json['comments'];
+    if (commentsJson is List) {
+      for (final value in commentsJson) {
+        if (value is Map<String, dynamic>) {
+          final comment = CellComment.fromJson(value);
+          sheet.setComment(comment.copyWith(sheetId: sheet.id));
+        }
+      }
+    }
+
+    final validationJson = json['validationRules'];
+    if (validationJson is List) {
+      for (final v in validationJson) {
+        if (v is Map<String, dynamic>) {
+          sheet.addValidationRule(DataValidationRule.fromJson(v));
+        }
+      }
     }
 
     return sheet;
@@ -360,6 +576,7 @@ class WorkbookSerializer {
       isWrapped: j[kKeyWrapped] as bool? ?? false,
       numberFormat: _numberFormatFromJson(j[kKeyNumberFormat]),
       borders: _bordersFromJson(j[kKeyBorders]),
+      isLocked: j['isLocked'] as bool? ?? true,
     );
   }
 

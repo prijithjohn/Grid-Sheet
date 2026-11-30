@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -20,6 +21,7 @@ void main() {
     });
 
     tearDown(() async {
+      await recoveryService.stopAutoSave();
       recoveryService.dispose();
       if (await tempDir.exists()) {
         await tempDir.delete(recursive: true);
@@ -105,9 +107,14 @@ void main() {
         state.editActiveCell('AutoSaved Value');
         expect(state.isDirty, isTrue);
 
-        // Wait for auto-save interval to fire
-        await Future.delayed(const Duration(milliseconds: 250));
-        journals = await recoveryService.scanOrphanedJournals();
+        // Wait for auto-save interval to fire, polling until written
+        int retries = 0;
+        while (journals.isEmpty && retries < 25) {
+          await Future.delayed(const Duration(milliseconds: 100));
+          journals = await recoveryService.scanOrphanedJournals();
+          retries++;
+        }
+        await recoveryService.stopAutoSave();
         expect(journals.length, equals(1));
 
         final recovered = await recoveryService.recoverWorkbook(
@@ -124,5 +131,59 @@ void main() {
         expect(await recoveryService.scanOrphanedJournals(), isEmpty);
       },
     );
+
+    test(
+      'auto-save serializes writes and stop waits for the pending write',
+      () async {
+        final service = _DelayedRecoveryService();
+        addTearDown(() async {
+          if (!service.allowWrite.isCompleted) {
+            service.allowWrite.complete();
+          }
+          await service.stopAutoSave();
+          service.dispose();
+        });
+        final state = WorkbookState(
+          initialWorkbook: Workbook.createDefault(title: 'PendingWrite.gsheet'),
+        );
+        state.editActiveCell('Dirty');
+        service.startAutoSave(state);
+
+        await service.writeStarted.future;
+        await Future<void>.delayed(const Duration(milliseconds: 35));
+        expect(service.writeCount, equals(1));
+
+        var stopped = false;
+        final stopFuture = service.stopAutoSave().then((_) => stopped = true);
+        await Future<void>.delayed(Duration.zero);
+        expect(stopped, isFalse);
+
+        service.allowWrite.complete();
+        await stopFuture;
+        expect(stopped, isTrue);
+      },
+    );
   });
+}
+
+class _DelayedRecoveryService extends DesktopRecoveryService {
+  _DelayedRecoveryService()
+    : super(autoSaveInterval: const Duration(milliseconds: 10));
+
+  final Completer<void> writeStarted = Completer<void>();
+  final Completer<void> allowWrite = Completer<void>();
+  int writeCount = 0;
+
+  @override
+  Future<void> writeJournal(
+    Workbook workbook, {
+    String? originalFilePath,
+    bool isDirty = true,
+  }) async {
+    writeCount++;
+    if (!writeStarted.isCompleted) {
+      writeStarted.complete();
+    }
+    await allowWrite.future;
+  }
 }

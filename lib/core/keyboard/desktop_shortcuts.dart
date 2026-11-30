@@ -1,12 +1,24 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../../app/state/workbook_state.dart';
 import '../../domain/domain.dart';
+import '../../features/hyperlink/dialogs/hyperlink_dialog.dart';
+import '../../features/notes/dialogs/cell_note_dialog.dart';
+import '../../data/persistence/recent_functions_service.dart';
+import '../../features/formula/dialogs/function_assistant_dialog.dart';
+import 'custom_shortcuts_manager.dart';
 
 // Intents
 class UndoIntent extends Intent {
   const UndoIntent();
+}
+
+class InsertHyperlinkIntent extends Intent {
+  const InsertHyperlinkIntent();
+}
+
+class InsertNoteIntent extends Intent {
+  const InsertNoteIntent();
 }
 
 class RedoIntent extends Intent {
@@ -17,8 +29,22 @@ class ClearSelectionIntent extends Intent {
   const ClearSelectionIntent();
 }
 
+class EscapeIntent extends Intent {
+  const EscapeIntent();
+}
+
 class SelectAllIntent extends Intent {
   const SelectAllIntent();
+}
+
+class HomeIntent extends Intent {
+  const HomeIntent({this.toStartOfSheet = false});
+  final bool toStartOfSheet;
+}
+
+class EndIntent extends Intent {
+  const EndIntent({this.toEndOfSheet = false});
+  final bool toEndOfSheet;
 }
 
 class MoveCursorIntent extends Intent {
@@ -73,6 +99,10 @@ class PasteIntent extends Intent {
   const PasteIntent();
 }
 
+class PasteSpecialIntent extends Intent {
+  const PasteSpecialIntent();
+}
+
 class FindIntent extends Intent {
   const FindIntent();
 }
@@ -89,6 +119,18 @@ class FillRightIntent extends Intent {
   const FillRightIntent();
 }
 
+class FlashFillIntent extends Intent {
+  const FlashFillIntent();
+}
+
+class StartEditIntent extends Intent {
+  const StartEditIntent();
+}
+
+class InsertFunctionIntent extends Intent {
+  const InsertFunctionIntent();
+}
+
 /// Wraps children with spreadsheet desktop keyboard shortcut listeners.
 class DesktopShortcuts extends StatelessWidget {
   const DesktopShortcuts({
@@ -102,10 +144,13 @@ class DesktopShortcuts extends StatelessWidget {
     this.onCopy,
     this.onCut,
     this.onPaste,
+    this.onPasteSpecial,
     this.onFind,
     this.onReplace,
     this.onFillDown,
     this.onFillRight,
+    this.onInsertHyperlink,
+    this.onInsertNote,
   });
 
   final WorkbookState state;
@@ -117,265 +162,311 @@ class DesktopShortcuts extends StatelessWidget {
   final VoidCallback? onCopy;
   final VoidCallback? onCut;
   final VoidCallback? onPaste;
+  final VoidCallback? onPasteSpecial;
   final VoidCallback? onFind;
   final VoidCallback? onReplace;
   final VoidCallback? onFillDown;
   final VoidCallback? onFillRight;
+  final VoidCallback? onInsertHyperlink;
+  final VoidCallback? onInsertNote;
 
   @override
   Widget build(BuildContext context) {
-    return Shortcuts(
-      shortcuts: const <ShortcutActivator, Intent>{
-        // Undo / Redo
-        SingleActivator(LogicalKeyboardKey.keyZ, control: true): UndoIntent(),
-        SingleActivator(LogicalKeyboardKey.keyY, control: true): RedoIntent(),
-        SingleActivator(LogicalKeyboardKey.keyZ, control: true, shift: true):
-            RedoIntent(),
+    return ListenableBuilder(
+      listenable: CustomShortcutsManager.instance,
+      builder: (context, _) {
+        return Shortcuts(
+          shortcuts: CustomShortcutsManager.instance.buildShortcutsMap(),
+          child: Actions(
+            actions: <Type, Action<Intent>>{
+              UndoIntent: CallbackAction<UndoIntent>(
+                onInvoke: (_) => state.undo(),
+              ),
+              RedoIntent: CallbackAction<RedoIntent>(
+                onInvoke: (_) => state.redo(),
+              ),
+              ClearSelectionIntent: CallbackAction<ClearSelectionIntent>(
+                onInvoke: (_) {
+                  if (state.selectedPictureId != null) {
+                    state.deletePicture(state.selectedPictureId!);
+                  } else if (state.selectedChartId != null) {
+                    state.deleteChart(state.selectedChartId!);
+                  } else if (state.selectedShapeId != null) {
+                    state.deleteShape(state.selectedShapeId!);
+                  } else {
+                    state.clearSelection();
+                  }
+                  return null;
+                },
+              ),
+              EscapeIntent: CallbackAction<EscapeIntent>(
+                onInvoke: (_) {
+                  if (state.drawingShapeType != null) {
+                    state.setDrawingShapeType(null);
+                  } else if (state.selectedShapeId != null) {
+                    state.selectShape(null);
+                  } else if (state.selectedPictureId != null) {
+                    state.selectPicture(null);
+                  } else if (state.selectedChartId != null) {
+                    state.selectChart(null);
+                  }
+                  return null;
+                },
+              ),
+              SelectAllIntent: CallbackAction<SelectAllIntent>(
+                onInvoke: (_) => state.selectAll(),
+              ),
+              FindIntent: CallbackAction<FindIntent>(
+                onInvoke: (_) {
+                  onFind?.call();
+                  return null;
+                },
+              ),
+              ReplaceIntent: CallbackAction<ReplaceIntent>(
+                onInvoke: (_) {
+                  onReplace?.call();
+                  return null;
+                },
+              ),
+              FillDownIntent: CallbackAction<FillDownIntent>(
+                onInvoke: (_) {
+                  if (onFillDown != null) {
+                    onFillDown!();
+                  } else {
+                    state.fillDownSelection();
+                  }
+                  return null;
+                },
+              ),
+              FillRightIntent: CallbackAction<FillRightIntent>(
+                onInvoke: (_) {
+                  if (onFillRight != null) {
+                    onFillRight!();
+                  } else {
+                    state.fillRightSelection();
+                  }
+                  return null;
+                },
+              ),
+              FlashFillIntent: CallbackAction<FlashFillIntent>(
+                onInvoke: (_) {
+                  state.flashFill();
+                  return null;
+                },
+              ),
+              StartEditIntent: CallbackAction<StartEditIntent>(
+                onInvoke: (_) {
+                  state.startEditing();
+                  return null;
+                },
+              ),
+              InsertFunctionIntent: CallbackAction<InsertFunctionIntent>(
+                onInvoke: (_) {
+                  FunctionLibraryWorkflow.showAndInsert(
+                    context,
+                    state: state,
+                    recentFunctions: RecentFunctionsService.shared,
+                  );
+                  return null;
+                },
+              ),
+              InsertHyperlinkIntent: CallbackAction<InsertHyperlinkIntent>(
+                onInvoke: (_) {
+                  if (onInsertHyperlink != null) {
+                    onInsertHyperlink!();
+                  } else {
+                    HyperlinkDialog.show(context, state);
+                  }
+                  return null;
+                },
+              ),
+              InsertNoteIntent: CallbackAction<InsertNoteIntent>(
+                onInvoke: (_) {
+                  if (onInsertNote != null) {
+                    onInsertNote!();
+                  } else {
+                    CellNoteDialog.show(context, state);
+                  }
+                  return null;
+                },
+              ),
+              MoveCursorIntent: CallbackAction<MoveCursorIntent>(
+                onInvoke: (intent) {
+                  if (state.isEditing) {
+                    state.commitEdit();
+                  }
+                  final curr = state.selection.primaryCell;
+                  final activeRange = state.selection.activeRange;
+                  int baseRow = curr.row;
+                  int baseCol = curr.col;
+                  if (intent.colDelta > 0) {
+                    baseCol = activeRange.rightCol;
+                  } else if (intent.colDelta < 0) {
+                    baseCol = activeRange.leftCol;
+                  }
+                  if (intent.rowDelta > 0) {
+                    baseRow = activeRange.bottomRow;
+                  } else if (intent.rowDelta < 0) {
+                    baseRow = activeRange.topRow;
+                  }
+                  var newRow = (baseRow + intent.rowDelta).clamp(
+                    0,
+                    CellCoordinate.maxRows - 1,
+                  );
+                  final newCol = (baseCol + intent.colDelta).clamp(
+                    0,
+                    CellCoordinate.maxCols - 1,
+                  );
 
-        // Selection & Clear
-        SingleActivator(LogicalKeyboardKey.delete): ClearSelectionIntent(),
-        SingleActivator(LogicalKeyboardKey.backspace): ClearSelectionIntent(),
-        SingleActivator(LogicalKeyboardKey.keyA, control: true):
-            SelectAllIntent(),
+                  // Skip hidden rows
+                  if (intent.rowDelta != 0) {
+                    final sheet = state.activeWorksheet;
+                    while (sheet.isRowHidden(newRow) &&
+                        newRow > 0 &&
+                        newRow < CellCoordinate.maxRows - 1) {
+                      newRow += intent.rowDelta > 0 ? 1 : -1;
+                    }
+                  }
 
-        // Cursor Navigation
-        SingleActivator(LogicalKeyboardKey.arrowUp): MoveCursorIntent(
-          rowDelta: -1,
-          colDelta: 0,
-        ),
-        SingleActivator(LogicalKeyboardKey.arrowDown): MoveCursorIntent(
-          rowDelta: 1,
-          colDelta: 0,
-        ),
-        SingleActivator(LogicalKeyboardKey.arrowLeft): MoveCursorIntent(
-          rowDelta: 0,
-          colDelta: -1,
-        ),
-        SingleActivator(LogicalKeyboardKey.arrowRight): MoveCursorIntent(
-          rowDelta: 0,
-          colDelta: 1,
-        ),
-        SingleActivator(LogicalKeyboardKey.tab): MoveCursorIntent(
-          rowDelta: 0,
-          colDelta: 1,
-        ),
-        SingleActivator(LogicalKeyboardKey.tab, shift: true): MoveCursorIntent(
-          rowDelta: 0,
-          colDelta: -1,
-        ),
-        SingleActivator(LogicalKeyboardKey.enter): MoveCursorIntent(
-          rowDelta: 1,
-          colDelta: 0,
-        ),
-        SingleActivator(LogicalKeyboardKey.enter, shift: true):
-            MoveCursorIntent(rowDelta: -1, colDelta: 0),
+                  state.selectCell(CellCoordinate(newRow, newCol));
+                  return null;
+                },
+              ),
+              HomeIntent: CallbackAction<HomeIntent>(
+                onInvoke: (intent) {
+                  if (state.isEditing) state.commitEdit();
+                  final curr = state.selection.primaryCell;
+                  if (intent.toStartOfSheet) {
+                    state.selectCell(const CellCoordinate(0, 0));
+                  } else {
+                    state.selectCell(curr.copyWith(col: 0));
+                  }
+                  return null;
+                },
+              ),
+              EndIntent: CallbackAction<EndIntent>(
+                onInvoke: (intent) {
+                  if (state.isEditing) state.commitEdit();
+                  final curr = state.selection.primaryCell;
+                  final sheet = state.activeWorksheet;
+                  if (intent.toEndOfSheet) {
+                    final targetRow = sheet.maxPopulatedRow;
+                    final targetCol = sheet.maxPopulatedCol;
+                    state.selectCell(CellCoordinate(targetRow, targetCol));
+                  } else {
+                    state.selectCell(curr.copyWith(col: sheet.maxPopulatedCol));
+                  }
+                  return null;
+                },
+              ),
+              ExtendSelectionIntent: CallbackAction<ExtendSelectionIntent>(
+                onInvoke: (intent) {
+                  final active = state.selection.activeRange.end;
+                  var newRow = (active.row + intent.rowDelta).clamp(
+                    0,
+                    CellCoordinate.maxRows - 1,
+                  );
+                  final newCol = (active.col + intent.colDelta).clamp(
+                    0,
+                    CellCoordinate.maxCols - 1,
+                  );
 
-        // Range Extension
-        SingleActivator(LogicalKeyboardKey.arrowUp, shift: true):
-            ExtendSelectionIntent(rowDelta: -1, colDelta: 0),
-        SingleActivator(LogicalKeyboardKey.arrowDown, shift: true):
-            ExtendSelectionIntent(rowDelta: 1, colDelta: 0),
-        SingleActivator(LogicalKeyboardKey.arrowLeft, shift: true):
-            ExtendSelectionIntent(rowDelta: 0, colDelta: -1),
-        SingleActivator(LogicalKeyboardKey.arrowRight, shift: true):
-            ExtendSelectionIntent(rowDelta: 0, colDelta: 1),
+                  // Skip hidden rows
+                  if (intent.rowDelta != 0) {
+                    final sheet = state.activeWorksheet;
+                    while (sheet.isRowHidden(newRow) &&
+                        newRow > 0 &&
+                        newRow < CellCoordinate.maxRows - 1) {
+                      newRow += intent.rowDelta > 0 ? 1 : -1;
+                    }
+                  }
 
-        // Formatting
-        SingleActivator(LogicalKeyboardKey.keyB, control: true):
-            ToggleBoldIntent(),
-        SingleActivator(LogicalKeyboardKey.keyI, control: true):
-            ToggleItalicIntent(),
-        SingleActivator(LogicalKeyboardKey.keyU, control: true):
-            ToggleUnderlineIntent(),
-
-        // File Operations
-        SingleActivator(LogicalKeyboardKey.keyS, control: true): SaveIntent(),
-        SingleActivator(LogicalKeyboardKey.keyS, control: true, shift: true):
-            SaveAsIntent(),
-        SingleActivator(LogicalKeyboardKey.keyO, control: true): OpenIntent(),
-        SingleActivator(LogicalKeyboardKey.keyN, control: true):
-            NewWorkbookIntent(),
-
-        // Clipboard
-        SingleActivator(LogicalKeyboardKey.keyC, control: true): CopyIntent(),
-        SingleActivator(LogicalKeyboardKey.keyX, control: true): CutIntent(),
-        SingleActivator(LogicalKeyboardKey.keyV, control: true): PasteIntent(),
-
-        // Workflows: Find, Replace, Fill Down, Fill Right
-        SingleActivator(LogicalKeyboardKey.keyF, control: true): FindIntent(),
-        SingleActivator(LogicalKeyboardKey.keyH, control: true):
-            ReplaceIntent(),
-        SingleActivator(LogicalKeyboardKey.keyD, control: true):
-            FillDownIntent(),
-        SingleActivator(LogicalKeyboardKey.keyR, control: true):
-            FillRightIntent(),
+                  state.extendSelection(
+                    active.copyWith(row: newRow, col: newCol),
+                  );
+                  return null;
+                },
+              ),
+              ToggleBoldIntent: CallbackAction<ToggleBoldIntent>(
+                onInvoke: (_) {
+                  state.applyStyleToSelection(
+                    (curr) => curr.copyWith(isBold: !curr.isBold),
+                    description: 'Toggle Bold',
+                  );
+                  return null;
+                },
+              ),
+              ToggleItalicIntent: CallbackAction<ToggleItalicIntent>(
+                onInvoke: (_) {
+                  state.applyStyleToSelection(
+                    (curr) => curr.copyWith(isItalic: !curr.isItalic),
+                    description: 'Toggle Italic',
+                  );
+                  return null;
+                },
+              ),
+              ToggleUnderlineIntent: CallbackAction<ToggleUnderlineIntent>(
+                onInvoke: (_) {
+                  state.applyStyleToSelection(
+                    (curr) => curr.copyWith(isUnderline: !curr.isUnderline),
+                    description: 'Toggle Underline',
+                  );
+                  return null;
+                },
+              ),
+              SaveIntent: CallbackAction<SaveIntent>(
+                onInvoke: (_) {
+                  onSave?.call();
+                  return null;
+                },
+              ),
+              SaveAsIntent: CallbackAction<SaveAsIntent>(
+                onInvoke: (_) {
+                  onSaveAs?.call();
+                  return null;
+                },
+              ),
+              OpenIntent: CallbackAction<OpenIntent>(
+                onInvoke: (_) {
+                  onOpen?.call();
+                  return null;
+                },
+              ),
+              NewWorkbookIntent: CallbackAction<NewWorkbookIntent>(
+                onInvoke: (_) {
+                  onNew?.call();
+                  return null;
+                },
+              ),
+              CopyIntent: CallbackAction<CopyIntent>(
+                onInvoke: (_) {
+                  onCopy?.call();
+                  return null;
+                },
+              ),
+              CutIntent: CallbackAction<CutIntent>(
+                onInvoke: (_) {
+                  onCut?.call();
+                  return null;
+                },
+              ),
+              PasteIntent: CallbackAction<PasteIntent>(
+                onInvoke: (_) {
+                  onPaste?.call();
+                  return null;
+                },
+              ),
+              PasteSpecialIntent: CallbackAction<PasteSpecialIntent>(
+                onInvoke: (_) {
+                  onPasteSpecial?.call();
+                  return null;
+                },
+              ),
+            },
+            child: Focus(autofocus: true, child: child),
+          ),
+        );
       },
-      child: Actions(
-        actions: <Type, Action<Intent>>{
-          UndoIntent: CallbackAction<UndoIntent>(onInvoke: (_) => state.undo()),
-          RedoIntent: CallbackAction<RedoIntent>(onInvoke: (_) => state.redo()),
-          ClearSelectionIntent: CallbackAction<ClearSelectionIntent>(
-            onInvoke: (_) => state.clearSelection(),
-          ),
-          SelectAllIntent: CallbackAction<SelectAllIntent>(
-            onInvoke: (_) => state.selectAll(),
-          ),
-          FindIntent: CallbackAction<FindIntent>(
-            onInvoke: (_) {
-              onFind?.call();
-              return null;
-            },
-          ),
-          ReplaceIntent: CallbackAction<ReplaceIntent>(
-            onInvoke: (_) {
-              onReplace?.call();
-              return null;
-            },
-          ),
-          FillDownIntent: CallbackAction<FillDownIntent>(
-            onInvoke: (_) {
-              if (onFillDown != null) {
-                onFillDown!();
-              } else {
-                state.fillDownSelection();
-              }
-              return null;
-            },
-          ),
-          FillRightIntent: CallbackAction<FillRightIntent>(
-            onInvoke: (_) {
-              if (onFillRight != null) {
-                onFillRight!();
-              } else {
-                state.fillRightSelection();
-              }
-              return null;
-            },
-          ),
-          MoveCursorIntent: CallbackAction<MoveCursorIntent>(
-            onInvoke: (intent) {
-              final curr = state.selection.primaryCell;
-              var newRow = (curr.row + intent.rowDelta).clamp(
-                0,
-                CellCoordinate.maxRows - 1,
-              );
-              final newCol = (curr.col + intent.colDelta).clamp(
-                0,
-                CellCoordinate.maxCols - 1,
-              );
-
-              // Skip hidden rows
-              if (intent.rowDelta != 0) {
-                final sheet = state.activeWorksheet;
-                while (sheet.isRowHidden(newRow) &&
-                    newRow > 0 &&
-                    newRow < CellCoordinate.maxRows - 1) {
-                  newRow += intent.rowDelta > 0 ? 1 : -1;
-                }
-              }
-
-              state.selectCell(curr.copyWith(row: newRow, col: newCol));
-              return null;
-            },
-          ),
-          ExtendSelectionIntent: CallbackAction<ExtendSelectionIntent>(
-            onInvoke: (intent) {
-              final active = state.selection.activeRange.end;
-              var newRow = (active.row + intent.rowDelta).clamp(
-                0,
-                CellCoordinate.maxRows - 1,
-              );
-              final newCol = (active.col + intent.colDelta).clamp(
-                0,
-                CellCoordinate.maxCols - 1,
-              );
-
-              // Skip hidden rows
-              if (intent.rowDelta != 0) {
-                final sheet = state.activeWorksheet;
-                while (sheet.isRowHidden(newRow) &&
-                    newRow > 0 &&
-                    newRow < CellCoordinate.maxRows - 1) {
-                  newRow += intent.rowDelta > 0 ? 1 : -1;
-                }
-              }
-
-              state.extendSelection(active.copyWith(row: newRow, col: newCol));
-              return null;
-            },
-          ),
-          ToggleBoldIntent: CallbackAction<ToggleBoldIntent>(
-            onInvoke: (_) {
-              state.applyStyleToSelection(
-                (curr) => curr.copyWith(isBold: !curr.isBold),
-                description: 'Toggle Bold',
-              );
-              return null;
-            },
-          ),
-          ToggleItalicIntent: CallbackAction<ToggleItalicIntent>(
-            onInvoke: (_) {
-              state.applyStyleToSelection(
-                (curr) => curr.copyWith(isItalic: !curr.isItalic),
-                description: 'Toggle Italic',
-              );
-              return null;
-            },
-          ),
-          ToggleUnderlineIntent: CallbackAction<ToggleUnderlineIntent>(
-            onInvoke: (_) {
-              state.applyStyleToSelection(
-                (curr) => curr.copyWith(isUnderline: !curr.isUnderline),
-                description: 'Toggle Underline',
-              );
-              return null;
-            },
-          ),
-          SaveIntent: CallbackAction<SaveIntent>(
-            onInvoke: (_) {
-              onSave?.call();
-              return null;
-            },
-          ),
-          SaveAsIntent: CallbackAction<SaveAsIntent>(
-            onInvoke: (_) {
-              onSaveAs?.call();
-              return null;
-            },
-          ),
-          OpenIntent: CallbackAction<OpenIntent>(
-            onInvoke: (_) {
-              onOpen?.call();
-              return null;
-            },
-          ),
-          NewWorkbookIntent: CallbackAction<NewWorkbookIntent>(
-            onInvoke: (_) {
-              onNew?.call();
-              return null;
-            },
-          ),
-          CopyIntent: CallbackAction<CopyIntent>(
-            onInvoke: (_) {
-              onCopy?.call();
-              return null;
-            },
-          ),
-          CutIntent: CallbackAction<CutIntent>(
-            onInvoke: (_) {
-              onCut?.call();
-              return null;
-            },
-          ),
-          PasteIntent: CallbackAction<PasteIntent>(
-            onInvoke: (_) {
-              onPaste?.call();
-              return null;
-            },
-          ),
-        },
-        child: Focus(autofocus: true, child: child),
-      ),
     );
   }
 }

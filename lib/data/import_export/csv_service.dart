@@ -1,12 +1,23 @@
-import 'dart:io';
+import 'dart:convert';
+import 'dart:io' show File;
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 
 import '../../app/state/workbook_state.dart';
 import '../../core/commands/commands.dart';
 import '../../domain/domain.dart';
 import 'csv_engine.dart';
+
+/// Data representation of a CSV source file for both desktop and web platforms.
+class CsvSourceData {
+  const CsvSourceData({required this.name, required this.bytes, this.path});
+
+  final String name;
+  final Uint8List bytes;
+  final String? path;
+}
 
 /// Configuration options for a CSV import operation.
 class CsvImportOptions {
@@ -100,7 +111,13 @@ class CsvService {
   /// rows and a detected delimiter suggestion for use in a preview dialog.
   ///
   /// Returns `null` if the user cancels the picker.
-  Future<({File file, List<List<String>> preview, CsvDelimiter suggested})?>
+  Future<
+    ({
+      CsvSourceData source,
+      List<List<String>> preview,
+      CsvDelimiter suggested,
+    })?
+  >
   pickAndPreview() async {
     try {
       final result = await FilePicker.pickFiles(
@@ -108,11 +125,10 @@ class CsvService {
         allowedExtensions: ['csv', 'tsv', 'txt'],
         dialogTitle: 'Open CSV / TSV File',
       );
-      if (result.isEmpty || result.first.path == null) return null;
-      final path = result.first.path!;
+      if (result.isEmpty) return null;
+      final fileData = result.first;
+      final bytes = await fileData.xFile.readAsBytes();
 
-      final file = File(path);
-      final bytes = await file.readAsBytes();
       // Strip BOM if present for detection
       final sample = _stripBom(
         String.fromCharCodes(
@@ -127,24 +143,27 @@ class CsvService {
       final allRows = _engine.parseString(sample, delimiter: suggested);
       final preview = allRows.take(20).toList();
 
-      return (file: file, preview: preview, suggested: suggested);
+      final source = CsvSourceData(
+        name: fileData.name,
+        bytes: bytes,
+        path: fileData.path,
+      );
+
+      return (source: source, preview: preview, suggested: suggested);
     } catch (_) {
       return null;
     }
   }
 
-  /// Imports [file] into [state] using [options].
-  ///
-  /// All cell mutations are wrapped in a single compound [BatchImportCommand]
-  /// so a single `Ctrl+Z` undoes the entire import.
-  Future<CsvOperationResult> importFile(
-    File file,
+  /// Imports [source] into [state] using [options].
+  Future<CsvOperationResult> importSource(
+    CsvSourceData source,
     WorkbookState state, {
     required CsvImportOptions options,
   }) async {
     try {
-      final rows = await _engine.parseFile(
-        file,
+      final rows = _engine.parseBytes(
+        source.bytes,
         delimiter: options.delimiter,
         encoding: options.encoding,
       );
@@ -163,7 +182,7 @@ class CsvService {
       final origin = _resolveOrigin(state, options.destination);
 
       if (options.destination == CsvImportDestination.newWorksheet) {
-        state.addWorksheet(name: _baseName(file.path));
+        state.addWorksheet(name: _baseName(source.name));
         // Execute on the newly added (now active) worksheet
         final newCmd = BatchImportCommand(
           worksheet: state.activeWorksheet,
@@ -196,7 +215,7 @@ class CsvService {
         success: true,
         rowsAffected: dataRows.length,
         columnsAffected: maxCols,
-        filePath: file.path,
+        filePath: source.path ?? source.name,
       );
     } catch (e) {
       return CsvOperationResult(
@@ -206,9 +225,45 @@ class CsvService {
     }
   }
 
+  /// Imports [file] into [state] using [options]. (Backward compatibility)
+  Future<CsvOperationResult> importFile(
+    File file,
+    WorkbookState state, {
+    required CsvImportOptions options,
+  }) async {
+    final bytes = await file.readAsBytes();
+    final source = CsvSourceData(
+      name: file.path.replaceAll('\\', '/').split('/').last,
+      bytes: bytes,
+      path: file.path,
+    );
+    return importSource(source, state, options: options);
+  }
+
   // ---------------------------------------------------------------------------
   // Export
   // ---------------------------------------------------------------------------
+
+  /// Converts a [Worksheet] to a 2D string grid of computed or raw cell values.
+  List<List<String>> sheetToRows(Worksheet sheet) => _sheetToRows(sheet);
+
+  /// Serializes [sheet] into a delimited string using [delimiter].
+  String exportSheetToString(
+    Worksheet sheet, {
+    CsvDelimiter delimiter = CsvDelimiter.comma,
+  }) {
+    final rows = _sheetToRows(sheet);
+    return _engine.writeString(rows, delimiter: delimiter);
+  }
+
+  /// Serializes [sheet] into UTF-8 bytes using [delimiter].
+  Uint8List exportSheetBytes(
+    Worksheet sheet, {
+    CsvDelimiter delimiter = CsvDelimiter.comma,
+  }) {
+    final csvString = exportSheetToString(sheet, delimiter: delimiter);
+    return Uint8List.fromList(utf8.encode(csvString));
+  }
 
   /// Exports the active sheet of [state] to a user-selected file location.
   Future<CsvOperationResult> exportActiveSheet(
@@ -219,18 +274,36 @@ class CsvService {
     final rows = _sheetToRows(sheet);
 
     final ext = delimiter == CsvDelimiter.tab ? 'tsv' : 'csv';
+    final mime = delimiter == CsvDelimiter.tab
+        ? 'text/tab-separated-values'
+        : 'text/csv';
+    final bytes = exportSheetBytes(sheet, delimiter: delimiter);
+
     try {
       final uri = await FilePicker.saveFile(
         dialogTitle: 'Export as ${ext.toUpperCase()}',
         fileName: '${sheet.name}.$ext',
-        bytes: Uint8List(0),
+        bytes: bytes,
+        mimeType: mime,
       );
+      if (kIsWeb) {
+        return CsvOperationResult(
+          success: true,
+          rowsAffected: rows.length,
+          columnsAffected: rows.fold<int>(
+            0,
+            (m, r) => r.length > m ? r.length : m,
+          ),
+          filePath: '${sheet.name}.$ext',
+        );
+      }
+
       if (uri == null) return CsvOperationResult.cancelled;
 
-      // FilePicker.saveFile returns a Uri — convert to file path
-      final filePath = uri.toFilePath();
-      final file = File(filePath);
-      await _engine.writeFile(file, rows, delimiter: delimiter);
+      final savedPath = uri.scheme == 'file'
+          ? uri.toFilePath()
+          : uri.toString();
+
       return CsvOperationResult(
         success: true,
         rowsAffected: rows.length,
@@ -238,7 +311,7 @@ class CsvService {
           0,
           (m, r) => r.length > m ? r.length : m,
         ),
-        filePath: filePath,
+        filePath: savedPath,
       );
     } catch (_) {
       return CsvOperationResult.cancelled;
@@ -268,7 +341,13 @@ class CsvService {
       final row = <String>[];
       for (var c = 0; c <= maxCol; c++) {
         final cell = sheet.getCell(CellCoordinate(r, c));
-        row.add(cell?.formattedText ?? '');
+        if (cell == null || cell.isEmpty) {
+          row.add('');
+        } else if (cell.computedValue is! EmptyCellValue) {
+          row.add(cell.formattedText);
+        } else {
+          row.add(cell.rawInput);
+        }
       }
       rows.add(row);
     }
@@ -326,10 +405,16 @@ class BatchImportCommand extends Command {
           (origin.col + c).clamp(0, CellCoordinate.maxCols - 1),
         );
         final text = rows[r][c];
+        final prev = _previousCells[coord];
+        final destStyle = prev?.style ?? CellStyle.defaultStyle;
         if (text.isEmpty) {
-          worksheet.removeCell(coord);
+          if (destStyle != CellStyle.defaultStyle) {
+            worksheet.setCell(CellModel.empty(coord, style: destStyle));
+          } else {
+            worksheet.removeCell(coord);
+          }
         } else {
-          worksheet.setCell(CellModel.fromInput(coord, text));
+          worksheet.setCell(CellModel.fromInput(coord, text, style: destStyle));
         }
       }
     }

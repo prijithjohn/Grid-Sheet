@@ -38,16 +38,31 @@ class _ColumnFilterDialogState extends State<ColumnFilterDialog> {
   final TextEditingController _containsController = TextEditingController();
   final TextEditingController _equalsController = TextEditingController();
   final TextEditingController _numericValueController = TextEditingController();
+  final TextEditingController _searchController = TextEditingController();
 
   NumericFilterOp? _selectedNumericOp;
   bool _showBlanks = true;
   bool _hideBlanks = false;
+  late final List<String> _allValues;
+  late Set<String> _selectedValues;
 
   @override
   void initState() {
     super.initState();
     final filter = widget.state.activeWorksheet.filter as WorksheetFilter?;
     final criteria = filter?.columnFilters[widget.colIndex];
+    final range = filter?.range ?? _defaultRange();
+    final values = <String>{};
+    for (var row = range.topRow + 1; row <= range.bottomRow; row++) {
+      final cell = widget.state.activeWorksheet.getCell(
+        CellCoordinate(row, widget.colIndex),
+      );
+      values.add(cell == null || cell.isEmpty ? '' : cell.displayValue);
+    }
+    _allValues = values.toList()..sort(_compareValues);
+    _selectedValues = criteria?.selectedValues == null
+        ? _allValues.toSet()
+        : Set.of(criteria!.selectedValues!);
     if (criteria != null) {
       _containsController.text = criteria.textContains ?? '';
       _equalsController.text = criteria.textEquals ?? '';
@@ -60,16 +75,44 @@ class _ColumnFilterDialogState extends State<ColumnFilterDialog> {
     }
   }
 
+  CellRange _defaultRange() {
+    final selection = widget.state.selection.activeRange;
+    if (!selection.isSingleCell) return selection;
+    final sheet = widget.state.activeWorksheet;
+    if (sheet.maxPopulatedRow < 0 || sheet.maxPopulatedCol < 0) {
+      return selection;
+    }
+    return CellRange(
+      const CellCoordinate(0, 0),
+      CellCoordinate(sheet.maxPopulatedRow, sheet.maxPopulatedCol),
+    );
+  }
+
+  int _compareValues(String left, String right) {
+    if (left.isEmpty) return right.isEmpty ? 0 : 1;
+    if (right.isEmpty) return -1;
+    final leftNumber = double.tryParse(left);
+    final rightNumber = double.tryParse(right);
+    if (leftNumber != null && rightNumber != null) {
+      return leftNumber.compareTo(rightNumber);
+    }
+    return left.toLowerCase().compareTo(right.toLowerCase());
+  }
+
   @override
   void dispose() {
     _containsController.dispose();
     _equalsController.dispose();
     _numericValueController.dispose();
+    _searchController.dispose();
     super.dispose();
   }
 
   void _applyFilter() {
     final numVal = double.tryParse(_numericValueController.text.trim());
+    final allValuesSelected =
+        _selectedValues.length == _allValues.length &&
+        _selectedValues.containsAll(_allValues);
 
     final criteria = ColumnFilterCriteria(
       textContains: _containsController.text.trim().isNotEmpty
@@ -80,6 +123,9 @@ class _ColumnFilterDialogState extends State<ColumnFilterDialog> {
           : null,
       numericOp: numVal != null ? _selectedNumericOp : null,
       numericValue: numVal,
+      selectedValues: allValuesSelected
+          ? null
+          : Set.unmodifiable(_selectedValues),
       showBlanks: _showBlanks,
       hideBlanks: _hideBlanks,
     );
@@ -93,9 +139,25 @@ class _ColumnFilterDialogState extends State<ColumnFilterDialog> {
     Navigator.of(context).pop();
   }
 
+  void _selectAllValues(bool selected) {
+    setState(() {
+      _selectedValues = selected ? _allValues.toSet() : <String>{};
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final colLetter = CellCoordinate.columnToLetters(widget.colIndex);
+    final matchingValues = _allValues
+        .where(
+          (value) => value.toLowerCase().contains(
+            _searchController.text.trim().toLowerCase(),
+          ),
+        )
+        .toList(growable: false);
+    final allValuesSelected =
+        _selectedValues.length == _allValues.length &&
+        _selectedValues.containsAll(_allValues);
 
     return Dialog(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
@@ -169,6 +231,87 @@ class _ColumnFilterDialogState extends State<ColumnFilterDialog> {
                   ),
                   const SizedBox(height: 12),
 
+                  Row(
+                    children: [
+                      Expanded(
+                        child: SizedBox(
+                          height: 30,
+                          child: TextField(
+                            key: const Key('filter_value_search'),
+                            controller: _searchController,
+                            onChanged: (_) => setState(() {}),
+                            style: const TextStyle(fontSize: 12),
+                            decoration: const InputDecoration(
+                              prefixIcon: Icon(Icons.search, size: 16),
+                              hintText: 'Search values',
+                              contentPadding: EdgeInsets.symmetric(
+                                horizontal: 8,
+                              ),
+                              isDense: true,
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      TextButton(
+                        onPressed: () => _selectAllValues(!allValuesSelected),
+                        child: Text(
+                          allValuesSelected ? 'Clear All' : 'Select All',
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  SizedBox(
+                    height: 116,
+                    child: ListView.builder(
+                      itemCount: matchingValues.length,
+                      itemBuilder: (context, index) {
+                        final value = matchingValues[index];
+                        final selected = _selectedValues.contains(value);
+                        return SizedBox(
+                          height: 28,
+                          child: InkWell(
+                            onTap: () => setState(() {
+                              if (selected) {
+                                _selectedValues.remove(value);
+                              } else {
+                                _selectedValues.add(value);
+                              }
+                            }),
+                            child: Row(
+                              children: [
+                                SizedBox(
+                                  width: 28,
+                                  height: 28,
+                                  child: Checkbox(
+                                    value: selected,
+                                    onChanged: (checked) => setState(() {
+                                      if (checked ?? false) {
+                                        _selectedValues.add(value);
+                                      } else {
+                                        _selectedValues.remove(value);
+                                      }
+                                    }),
+                                  ),
+                                ),
+                                Expanded(
+                                  child: Text(
+                                    value.isEmpty ? '(Blanks)' : value,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(fontSize: 12),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+
                   // Numeric condition
                   const Text(
                     'Numeric Comparison:',
@@ -186,7 +329,7 @@ class _ColumnFilterDialogState extends State<ColumnFilterDialog> {
                         width: 90,
                         height: 30,
                         child: DropdownButtonFormField<NumericFilterOp>(
-                          value: _selectedNumericOp,
+                          initialValue: _selectedNumericOp,
                           isDense: true,
                           decoration: InputDecoration(
                             contentPadding: const EdgeInsets.symmetric(

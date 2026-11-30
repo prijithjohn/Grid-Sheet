@@ -32,18 +32,19 @@ class WindowTitleBar extends StatelessWidget {
       builder: (context, _) {
         final fileName = state.filePath != null
             ? state.filePath!.split(RegExp(r'[\\/]')).last
-            : (state.title.isNotEmpty ? state.title : 'Untitled.gsheet');
+            : (state.title.isNotEmpty ? state.title : 'Book1.xlsx');
 
         return Container(
+          width: double.infinity,
           height: AppDimensions.titleBarHeight,
           color: AppColors.primary,
-          padding: const EdgeInsets.symmetric(horizontal: 8),
+          padding: const EdgeInsets.only(left: 10, right: 0),
           child: Row(
             children: [
               // App Logo / Monogram
               Container(
-                width: 22,
-                height: 22,
+                width: 20,
+                height: 20,
                 decoration: BoxDecoration(
                   color: AppColors.canvasWhite,
                   borderRadius: BorderRadius.circular(2),
@@ -53,7 +54,7 @@ class WindowTitleBar extends StatelessWidget {
                   'G',
                   style: TextStyle(
                     fontFamily: AppTypography.uiFontFamily,
-                    fontSize: 14,
+                    fontSize: 13,
                     fontWeight: FontWeight.w800,
                     color: AppColors.primary,
                     height: 1.1,
@@ -63,16 +64,7 @@ class WindowTitleBar extends StatelessWidget {
               const SizedBox(width: 8),
 
               // App Title
-              const Text(
-                'Grid Sheet',
-                style: TextStyle(
-                  fontFamily: AppTypography.uiFontFamily,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.canvasWhite,
-                  letterSpacing: 0.2,
-                ),
-              ),
+              const Text('Grid Sheet', style: AppTypography.titleBar),
               const SizedBox(width: 12),
 
               // Divider
@@ -92,7 +84,7 @@ class WindowTitleBar extends StatelessWidget {
                     onTap: onSave,
                     borderRadius: BorderRadius.circular(2),
                     child: Padding(
-                      padding: const EdgeInsets.all(3),
+                      padding: const EdgeInsets.all(4),
                       child: Icon(
                         Icons.save_outlined,
                         size: 15,
@@ -101,97 +93,87 @@ class WindowTitleBar extends StatelessWidget {
                     ),
                   ),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 4),
               ],
 
-              // File Name & Dirty Indicator
-              Flexible(
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Flexible(
-                      child: Text(
-                        fileName,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontFamily: AppTypography.uiFontFamily,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w500,
-                          color: AppColors.canvasWhite,
-                        ),
+              // Quick Access Undo (Global across all ribbon tabs)
+              Tooltip(
+                message: 'Undo (Ctrl+Z)',
+                child: InkWell(
+                  key: const Key('quick_undo_button'),
+                  onTap: state.canUndo ? state.undo : null,
+                  borderRadius: BorderRadius.circular(2),
+                  child: Padding(
+                    padding: const EdgeInsets.all(4),
+                    child: Icon(
+                      Icons.undo,
+                      size: 15,
+                      color: AppColors.canvasWhite.withValues(
+                        alpha: state.canUndo ? 0.9 : 0.35,
                       ),
                     ),
-                    if (state.isDirty) ...[
-                      const SizedBox(width: 6),
-                      Container(
-                        key: const Key('dirty_indicator'),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 5,
-                          vertical: 1,
-                        ),
-                        decoration: BoxDecoration(
-                          color: AppColors.deepGreen,
-                          borderRadius: BorderRadius.circular(2),
-                          border: Border.all(
-                            color: AppColors.canvasWhite.withValues(alpha: 0.4),
-                            width: 0.5,
-                          ),
-                        ),
-                        child: const Text(
-                          'Edited',
-                          style: TextStyle(
-                            fontFamily: AppTypography.uiFontFamily,
-                            fontSize: 9,
-                            fontWeight: FontWeight.w600,
-                            color: AppColors.canvasWhite,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-
-              const Spacer(),
-
-              // Command Search Palette Trigger (Stitch Alt+Q)
-              Container(
-                width: 180,
-                height: 24,
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                decoration: BoxDecoration(
-                  color: AppColors.deepGreen.withValues(alpha: 0.7),
-                  borderRadius: BorderRadius.circular(2),
-                  border: Border.all(
-                    color: AppColors.canvasWhite.withValues(alpha: 0.2),
-                    width: 0.5,
                   ),
                 ),
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.search,
-                      size: 13,
-                      color: AppColors.canvasWhite.withValues(alpha: 0.7),
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        'Tell me what you want to do (Alt+Q)',
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontFamily: AppTypography.uiFontFamily,
-                          fontSize: 10,
-                          color: AppColors.canvasWhite.withValues(alpha: 0.7),
-                        ),
+              ),
+              const SizedBox(width: 4),
+
+              // Quick Access Redo (Global across all ribbon tabs)
+              Tooltip(
+                message: 'Redo (Ctrl+Y)',
+                child: InkWell(
+                  key: const Key('quick_redo_button'),
+                  onTap: state.canRedo ? state.redo : null,
+                  borderRadius: BorderRadius.circular(2),
+                  child: Padding(
+                    padding: const EdgeInsets.all(4),
+                    child: Icon(
+                      Icons.redo,
+                      size: 15,
+                      color: AppColors.canvasWhite.withValues(
+                        alpha: state.canRedo ? 0.9 : 0.35,
                       ),
                     ),
-                  ],
+                  ),
                 ),
               ),
-              const SizedBox(width: 16),
+              const SizedBox(width: 8),
 
-              // Window Caption Controls
+              // File Name & Dirty Indicator
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 360),
+                child: Text(
+                  fileName,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTypography.titleBarDocument,
+                ),
+              ),
+              if (state.isDirty) ...[
+                const SizedBox(width: 6),
+                Container(
+                  key: const Key('dirty_indicator'),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 5,
+                    vertical: 1.5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppColors.deepGreen,
+                    borderRadius: BorderRadius.circular(2),
+                    border: Border.all(
+                      color: AppColors.canvasWhite.withValues(alpha: 0.4),
+                      width: 0.5,
+                    ),
+                  ),
+                  child: const Text(
+                    'Edited',
+                    style: AppTypography.titleBarBadge,
+                  ),
+                ),
+              ],
+
+              // Clean separation: Spacer pushes window controls to the far right
+              const Spacer(),
+
+              // Window Caption Controls (Flush right)
               _WindowCaptionButton(
                 icon: Icons.remove,
                 tooltip: 'Minimize',
@@ -253,11 +235,11 @@ class _WindowCaptionButtonState extends State<_WindowCaptionButton> {
         child: GestureDetector(
           onTap: widget.onPressed,
           child: Container(
-            width: 32,
+            width: 44,
             height: AppDimensions.titleBarHeight,
             color: bg,
             alignment: Alignment.center,
-            child: Icon(widget.icon, size: 13, color: AppColors.canvasWhite),
+            child: Icon(widget.icon, size: 14, color: AppColors.canvasWhite),
           ),
         ),
       ),

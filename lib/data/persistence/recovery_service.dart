@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
 import '../../app/state/workbook_state.dart';
@@ -33,16 +34,104 @@ class RecoveryJournalInfo {
   }
 }
 
-/// Service managing periodic auto-save and crash recovery journals in local app cache.
-class RecoveryService {
+/// Abstract contract for crash recovery and auto-save journal persistence.
+abstract class RecoveryService {
+  WorkbookSerializer get serializer;
+  Duration get autoSaveInterval;
+
+  Future<void> init();
+  Future<void> writeJournal(
+    Workbook workbook, {
+    String? originalFilePath,
+    bool isDirty = true,
+  });
+  Future<List<RecoveryJournalInfo>> scanOrphanedJournals();
+  Future<Workbook> recoverWorkbook(String journalPath);
+  Future<void> deleteJournal(String workbookId);
+  Future<void> deleteJournalByPath(String journalPath);
+  void startAutoSave(WorkbookState state);
+  Future<void> stopAutoSave();
+  void dispose();
+
+  factory RecoveryService({
+    WorkbookSerializer? serializer,
+    String? customRecoveryDir,
+    Duration autoSaveInterval = const Duration(seconds: 60),
+  }) {
+    if (kIsWeb) {
+      return WebRecoveryService(
+        serializer: serializer,
+        autoSaveInterval: autoSaveInterval,
+      );
+    }
+    return DesktopRecoveryService(
+      serializer: serializer,
+      customRecoveryDir: customRecoveryDir,
+      autoSaveInterval: autoSaveInterval,
+    );
+  }
+}
+
+/// Web-compatible recovery service that cleanly skips native filesystem operations.
+class WebRecoveryService implements RecoveryService {
+  @override
+  final WorkbookSerializer serializer;
+  @override
+  final Duration autoSaveInterval;
+
+  WebRecoveryService({
+    WorkbookSerializer? serializer,
+    this.autoSaveInterval = const Duration(seconds: 60),
+  }) : serializer = serializer ?? const WorkbookSerializer();
+
+  @override
+  Future<void> init() async {}
+
+  @override
+  Future<void> writeJournal(
+    Workbook workbook, {
+    String? originalFilePath,
+    bool isDirty = true,
+  }) async {}
+
+  @override
+  Future<List<RecoveryJournalInfo>> scanOrphanedJournals() async => [];
+
+  @override
+  Future<Workbook> recoverWorkbook(String journalPath) async {
+    throw UnsupportedError('Recovery journals are not supported on Web');
+  }
+
+  @override
+  Future<void> deleteJournal(String workbookId) async {}
+
+  @override
+  Future<void> deleteJournalByPath(String journalPath) async {}
+
+  @override
+  void startAutoSave(WorkbookState state) {}
+
+  @override
+  Future<void> stopAutoSave() async {}
+
+  @override
+  void dispose() {}
+}
+
+/// Native desktop implementation of [RecoveryService] managing periodic auto-save
+/// and crash recovery journals on disk.
+class DesktopRecoveryService implements RecoveryService {
+  @override
   final WorkbookSerializer serializer;
   final String? customRecoveryDir;
+  @override
   final Duration autoSaveInterval;
 
   Timer? _autoSaveTimer;
   WorkbookState? _boundState;
+  Future<void>? _pendingAutoSave;
 
-  RecoveryService({
+  DesktopRecoveryService({
     WorkbookSerializer? serializer,
     this.customRecoveryDir,
     this.autoSaveInterval = const Duration(seconds: 60),
@@ -80,7 +169,7 @@ class RecoveryService {
     return Directory(p.join(basePath, 'GridSheet', 'recovery'));
   }
 
-  /// Ensures the recovery directory exists.
+  @override
   Future<void> init() async {
     final dir = recoveryDirectory;
     if (!await dir.exists()) {
@@ -97,7 +186,7 @@ class RecoveryService {
     );
   }
 
-  /// Writes a write-ahead recovery journal for [workbook].
+  @override
   Future<void> writeJournal(
     Workbook workbook, {
     String? originalFilePath,
@@ -144,7 +233,7 @@ class RecoveryService {
     }
   }
 
-  /// Scans the recovery directory for existing recovery journal files.
+  @override
   Future<List<RecoveryJournalInfo>> scanOrphanedJournals() async {
     final dir = recoveryDirectory;
     if (!await dir.exists()) return [];
@@ -204,7 +293,7 @@ class RecoveryService {
     }
   }
 
-  /// Loads and reconstructs a [Workbook] from [journalPath].
+  @override
   Future<Workbook> recoverWorkbook(String journalPath) async {
     final file = File(journalPath);
     if (!await file.exists()) {
@@ -215,13 +304,13 @@ class RecoveryService {
     return serializer.decode(content);
   }
 
-  /// Deletes the recovery journal for [workbookId].
+  @override
   Future<void> deleteJournal(String workbookId) async {
     final path = getJournalPath(workbookId);
     await deleteJournalByPath(path);
   }
 
-  /// Deletes a recovery journal by its file path.
+  @override
   Future<void> deleteJournalByPath(String journalPath) async {
     try {
       final file = File(journalPath);
@@ -231,32 +320,61 @@ class RecoveryService {
     } catch (_) {}
   }
 
-  /// Starts the periodic auto-save loop bound to [state].
-  ///
-  /// Every [autoSaveInterval], if [state.isDirty], writes a journal.
+  @override
   void startAutoSave(WorkbookState state) {
-    stopAutoSave();
+    _cancelAutoSave();
     _boundState = state;
     _autoSaveTimer = Timer.periodic(autoSaveInterval, (_) {
-      if (_boundState != null && _boundState!.isDirty) {
-        writeJournal(
-          _boundState!.workbook,
-          originalFilePath: _boundState!.filePath,
-          isDirty: true,
-        );
+      final boundState = _boundState;
+      if (boundState == null ||
+          !boundState.isDirty ||
+          _pendingAutoSave != null) {
+        return;
       }
+
+      final pending = _writeAutoSave(boundState);
+      _pendingAutoSave = pending;
+      unawaited(pending);
     });
   }
 
-  /// Stops and cancels the background auto-save loop.
-  void stopAutoSave() {
+  Future<void> _writeAutoSave(WorkbookState state) async {
+    try {
+      await writeJournal(
+        state.workbook,
+        originalFilePath: state.filePath,
+        isDirty: true,
+      );
+    } catch (error, stackTrace) {
+      FlutterError.reportError(
+        FlutterErrorDetails(
+          exception: error,
+          stack: stackTrace,
+          library: 'GridSheet recovery auto-save',
+        ),
+      );
+    } finally {
+      _pendingAutoSave = null;
+    }
+  }
+
+  @override
+  Future<void> stopAutoSave() async {
+    _cancelAutoSave();
+    final pending = _pendingAutoSave;
+    if (pending != null) {
+      await pending;
+    }
+  }
+
+  void _cancelAutoSave() {
     _autoSaveTimer?.cancel();
     _autoSaveTimer = null;
     _boundState = null;
   }
 
-  /// Disposes of any resources and cancels timers.
+  @override
   void dispose() {
-    stopAutoSave();
+    _cancelAutoSave();
   }
 }

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:grid_sheet/data/serialization/serialization.dart';
 import 'package:grid_sheet/domain/domain.dart';
@@ -19,6 +21,93 @@ void main() {
       expect(decoded.activeSheetIndex, equals(original.activeSheetIndex));
       expect(decoded.activeSheet.name, equals(original.activeSheet.name));
       expect(decoded.activeSheet.populatedCells, isEmpty);
+    });
+
+    test('preserves defined-name ranges, scope, target, and description', () {
+      final workbook = Workbook.createDefault();
+      final secondSheet = workbook.createSheet(name: 'Data');
+      secondSheet.setCell(Cell.fromInput(const CellCoordinate(1, 1), '14'));
+      secondSheet.setCell(
+        const Cell(
+          coordinate: CellCoordinate(1, 2),
+          rawInput: '=SUM(QuarterSales)',
+          computedValue: EmptyCellValue(),
+        ),
+      );
+      workbook.setDefinedName(
+        DefinedName(
+          name: 'QuarterSales',
+          range: CellRange.fromA1('B2:B8'),
+          scopeSheetId: secondSheet.id,
+          targetSheetId: secondSheet.id,
+          description: 'Quarterly sales values',
+        ),
+      );
+
+      final decoded = serializer.decode(serializer.encode(workbook));
+      final restored = decoded.getDefinedName(
+        'QuarterSales',
+        scopeSheetId: secondSheet.id,
+      );
+
+      expect(restored?.range.a1, 'B2:B8');
+      expect(restored?.scopeSheetId, secondSheet.id);
+      expect(restored?.targetSheetId, secondSheet.id);
+      expect(restored?.description, 'Quarterly sales values');
+      FormulaEngine().recalculateWorkbook(decoded);
+      expect(
+        decoded
+            .getSheetById(secondSheet.id)!
+            .getCell(const CellCoordinate(1, 2))!
+            .computedValue,
+        const NumberCellValue(14),
+      );
+    });
+
+    test('preserves Show Formulas sheet-view setting', () {
+      final workbook = Workbook.createDefault();
+      workbook.activeSheet.showFormulas = true;
+
+      final decoded = serializer.decode(serializer.encode(workbook));
+
+      expect(decoded.activeSheet.showFormulas, isTrue);
+    });
+
+    test('preserves worksheet View settings and frozen panes', () {
+      final workbook = Workbook.createDefault();
+      workbook.activeSheet
+        ..showGridlines = false
+        ..showHeadings = false
+        ..showFormulaBar = false
+        ..zoomFactor = 1.5
+        ..freezePanes(rows: 3, cols: 2);
+
+      final decoded = serializer.decode(serializer.encode(workbook));
+      final restored = decoded.activeSheet;
+
+      expect(restored.showGridlines, isFalse);
+      expect(restored.showHeadings, isFalse);
+      expect(restored.showFormulaBar, isFalse);
+      expect(restored.zoomFactor, 1.5);
+      expect(restored.frozenRows, 3);
+      expect(restored.frozenCols, 2);
+    });
+
+    test('older workbooks use defaults for new View settings', () {
+      final workbook = Workbook.createDefault();
+      final json =
+          jsonDecode(serializer.encode(workbook)) as Map<String, dynamic>;
+      final workbookJson = json['workbook'] as Map<String, dynamic>;
+      final sheets = workbookJson['sheets'] as List<dynamic>;
+      final sheet = sheets.single as Map<String, dynamic>;
+      sheet
+        ..remove('viewFormulaBar')
+        ..remove('viewZoomFactor');
+
+      final decoded = serializer.decode(jsonEncode(json));
+
+      expect(decoded.activeSheet.showFormulaBar, isTrue);
+      expect(decoded.activeSheet.zoomFactor, 1.0);
     });
 
     test('preserves sparse cells and omits unpopulated cells', () {
@@ -214,6 +303,59 @@ void main() {
       expect(decSheet.getRowHeight(1), equals(40.0));
       expect(decSheet.getRowHeight(5), equals(55.0));
       expect(decSheet.getRowHeight(0), equals(Worksheet.defaultRowHeight));
+    });
+
+    test('persists page layout and independent view options', () {
+      final workbook = Workbook.createDefault();
+      final sheet = workbook.activeSheet;
+      sheet.pageSetup
+        ..paperSize = PaperSize.tabloid
+        ..orientation = PageOrientation.landscape
+        ..margins = PageMarginsPreset.custom
+        ..setCustomMargins(
+          const PageMargins(top: 19, bottom: 23, left: 31, right: 37),
+        )
+        ..printArea = CellRange.fromA1('B2:F9')
+        ..setFitToWidth(2)
+        ..setFitToHeight(3)
+        ..showGridlines = false
+        ..showHeadings = false;
+      sheet.showGridlines = false;
+      sheet.showHeadings = false;
+
+      final restored = serializer.decode(serializer.encode(workbook));
+      final restoredSheet = restored.activeSheet;
+
+      expect(restoredSheet.pageSetup.paperSize, PaperSize.tabloid);
+      expect(restoredSheet.pageSetup.orientation, PageOrientation.landscape);
+      expect(restoredSheet.pageSetup.marginInsets.left, 31);
+      expect(restoredSheet.pageSetup.marginInsets.bottom, 23);
+      expect(restoredSheet.pageSetup.printArea?.a1, 'B2:F9');
+      expect(restoredSheet.pageSetup.fitToWidthPages, 2);
+      expect(restoredSheet.pageSetup.fitToHeightPages, 3);
+      expect(restoredSheet.pageSetup.showGridlines, isFalse);
+      expect(restoredSheet.pageSetup.showHeadings, isFalse);
+      expect(restoredSheet.showGridlines, isFalse);
+      expect(restoredSheet.showHeadings, isFalse);
+    });
+
+    test('loads legacy workbooks with page layout defaults', () {
+      const legacy =
+          '{"schemaVersion":1,"workbook":{"id":"legacy","title":"Old",'
+          '"activeSheet":0,"sheets":[{"id":"sheet1","name":"Sheet1",'
+          '"cells":[]} ]}}';
+
+      final restored = serializer.decode(legacy).activeSheet;
+
+      expect(restored.showGridlines, isTrue);
+      expect(restored.showHeadings, isTrue);
+      expect(restored.pageSetup.paperSize, PaperSize.letter);
+      expect(restored.pageSetup.orientation, PageOrientation.portrait);
+      expect(restored.pageSetup.margins, PageMarginsPreset.normal);
+      expect(restored.pageSetup.fitToWidthPages, 0);
+      expect(restored.pageSetup.fitToHeightPages, 0);
+      expect(restored.pageSetup.scalePercent, 100);
+      expect(restored.pageSetup.printArea, isNull);
     });
 
     test('preserves multi-sheet workbooks and active sheet index', () {

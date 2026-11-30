@@ -102,6 +102,15 @@ class CellRange {
     }
   }
 
+  /// Attempts to parse an A1 range string, returning `null` if the syntax is invalid.
+  static CellRange? tryParse(String rangeA1) {
+    try {
+      return CellRange.fromA1(rangeA1);
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Total number of rows spanning this range.
   int get rowCount => bottomRow - topRow + 1;
 

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../app/state/selection_state.dart';
 import '../../../app/state/workbook_state.dart';
+import '../../../core/responsive/responsive_layout.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_dimensions.dart';
 import '../../../core/theme/app_typography.dart';
@@ -23,17 +24,35 @@ class RowHeaderStrip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final worksheet = state.activeWorksheet;
+    if (!worksheet.showHeadings) return const SizedBox.shrink();
     final selection = state.selection;
 
-    // Calculate visible rows (0-indexed)
-    double currentY = 0;
-    int row = 0;
+    final frozenRows = worksheet.frozenRows;
+    final frozenHeight = worksheet.getRowOffset(frozenRows);
     final visibleRows = <_VisibleRowInfo>[];
 
+    for (var frozenRow = 0; frozenRow < frozenRows; frozenRow++) {
+      final height = worksheet.getRowHeight(frozenRow);
+      if (height > 0) {
+        visibleRows.add(
+          _VisibleRowInfo(
+            rowIndex: frozenRow,
+            startY: worksheet.getRowOffset(frozenRow),
+            height: height,
+            hasHiddenPreceding:
+                frozenRow > 0 && worksheet.isRowHidden(frozenRow - 1),
+          ),
+        );
+      }
+    }
+
+    final startRow = worksheet.getRowAtOffset(scrollY + frozenHeight);
+    var row = startRow < frozenRows ? frozenRows : startRow;
+    var currentY = worksheet.getRowOffset(row);
     while (currentY < scrollY + viewportHeight &&
         row < CellCoordinate.maxRows) {
       final height = worksheet.getRowHeight(row);
-      if (height > 0 && currentY + height >= scrollY) {
+      if (height > 0 && currentY + height >= scrollY + frozenHeight) {
         visibleRows.add(
           _VisibleRowInfo(
             rowIndex: row,
@@ -46,6 +65,9 @@ class RowHeaderStrip extends StatelessWidget {
       currentY += height;
       row++;
     }
+
+    final isTouch = ResponsiveBreakpoints.isTouchPreferred(context);
+    final handleHeight = isTouch ? 24.0 : 8.0;
 
     return Container(
       width: AppDimensions.rowHeaderWidth,
@@ -71,13 +93,14 @@ class RowHeaderStrip extends StatelessWidget {
           for (final info in visibleRows)
             Positioned(
               left: 0,
-              top: info.startY + info.height - 4,
+              top: info.startY + info.height - (handleHeight / 2),
               width: AppDimensions.rowHeaderWidth,
-              height: 8,
+              height: handleHeight,
               child: _RowResizeHandle(
                 initialHeight: info.height,
                 onResize: (newHeight) =>
                     state.resizeRow(info.rowIndex, newHeight),
+                onAutoFit: () => state.autoFitRow(info.rowIndex),
               ),
             ),
         ],
@@ -152,10 +175,15 @@ class _RowHeaderCell extends StatelessWidget {
 }
 
 class _RowResizeHandle extends StatefulWidget {
-  const _RowResizeHandle({required this.initialHeight, required this.onResize});
+  const _RowResizeHandle({
+    required this.initialHeight,
+    required this.onResize,
+    this.onAutoFit,
+  });
 
   final double initialHeight;
   final void Function(double newHeight) onResize;
+  final VoidCallback? onAutoFit;
 
   @override
   State<_RowResizeHandle> createState() => _RowResizeHandleState();
@@ -163,30 +191,42 @@ class _RowResizeHandle extends StatefulWidget {
 
 class _RowResizeHandleState extends State<_RowResizeHandle> {
   double? _dragCurrentHeight;
+  int _lastTapTime = 0;
 
   @override
   Widget build(BuildContext context) {
     return MouseRegion(
       cursor: SystemMouseCursors.resizeRow,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onVerticalDragStart: (_) {
-          _dragCurrentHeight = widget.initialHeight;
-        },
-        onVerticalDragUpdate: (details) {
-          if (_dragCurrentHeight != null) {
-            final newHeight = (_dragCurrentHeight! + details.delta.dy).clamp(
-              AppDimensions.minRowHeight,
-              400.0,
-            );
-            _dragCurrentHeight = newHeight;
-            widget.onResize(newHeight);
+      child: Listener(
+        onPointerDown: (_) {
+          final now = DateTime.now().millisecondsSinceEpoch;
+          if (now - _lastTapTime < 350) {
+            widget.onAutoFit?.call();
+            _lastTapTime = 0;
+          } else {
+            _lastTapTime = now;
           }
         },
-        onVerticalDragEnd: (_) {
-          _dragCurrentHeight = null;
-        },
-        child: const SizedBox.expand(),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onVerticalDragStart: (_) {
+            _dragCurrentHeight = widget.initialHeight;
+          },
+          onVerticalDragUpdate: (details) {
+            if (_dragCurrentHeight != null) {
+              final newHeight = (_dragCurrentHeight! + details.delta.dy).clamp(
+                AppDimensions.minRowHeight,
+                400.0,
+              );
+              _dragCurrentHeight = newHeight;
+              widget.onResize(newHeight);
+            }
+          },
+          onVerticalDragEnd: (_) {
+            _dragCurrentHeight = null;
+          },
+          child: const SizedBox.expand(),
+        ),
       ),
     );
   }

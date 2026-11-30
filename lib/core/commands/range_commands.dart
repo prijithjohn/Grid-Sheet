@@ -1,6 +1,54 @@
 import '../../domain/domain.dart';
 import 'command.dart';
 
+void _snapshotReviewAnnotations(
+  Worksheet worksheet,
+  Map<CellCoordinate, CellNote> notes,
+  Map<CellCoordinate, CellComment> comments,
+) {
+  notes.addAll(worksheet.notes);
+  comments.addAll(worksheet.comments);
+}
+
+void _restoreReviewAnnotations(
+  Worksheet worksheet,
+  Map<CellCoordinate, CellNote> notes,
+  Map<CellCoordinate, CellComment> comments,
+) {
+  worksheet.clearNotes();
+  worksheet.clearComments();
+  for (final note in notes.values) {
+    worksheet.setNote(note);
+  }
+  for (final comment in comments.values) {
+    worksheet.setComment(comment);
+  }
+}
+
+void _mapReviewAnnotations(
+  Worksheet worksheet,
+  Map<CellCoordinate, CellNote> notes,
+  Map<CellCoordinate, CellComment> comments,
+  CellCoordinate? Function(CellCoordinate) mapCoordinate,
+) {
+  worksheet.clearNotes();
+  worksheet.clearComments();
+  for (final note in notes.values) {
+    final coordinate = mapCoordinate(note.coordinate);
+    if (coordinate != null) {
+      worksheet.setNote(note.copyWith(coordinate: coordinate));
+    }
+  }
+  for (final comment in comments.values) {
+    final coordinate = mapCoordinate(comment.coordinate);
+    if (coordinate != null) {
+      worksheet.setComment(
+        comment.copyWith(coordinate: coordinate, sheetId: worksheet.id),
+      );
+    }
+  }
+}
+
 /// Reversible command that fills the contents of the top row downwards
 /// throughout the bounding [range], adjusting relative formula references.
 class FillDownCommand extends Command {
@@ -38,45 +86,45 @@ class FillDownCommand extends Command {
 
     for (var c = range.leftCol; c <= range.rightCol; c++) {
       final sourceCell = worksheet.getCell(CellCoordinate(range.topRow, c));
+      final sourceStyle = sourceCell?.style ?? CellStyle.defaultStyle;
 
-      for (var r = range.topRow + 1; r <= range.bottomRow; r++) {
-        final targetCoord = CellCoordinate(r, c);
+      final fillMap = FillPatternHelper.computeFillDown(
+        worksheet: worksheet,
+        col: c,
+        topRow: range.topRow,
+        bottomRow: range.bottomRow,
+      );
 
-        if (sourceCell == null || sourceCell.isEmpty) {
+      for (final entry in fillMap.entries) {
+        final targetCoord = entry.key;
+        final newInput = entry.value;
+
+        if (newInput == null) {
           worksheet.removeCell(targetCoord);
           if (engine.dependencyGraph.hasFormula(targetCoord)) {
             engine.dependencyGraph.removeFormula(targetCoord);
           }
-        } else {
-          final deltaRows = r - range.topRow;
-          String newInput = sourceCell.rawInput;
-
-          if (sourceCell.isFormula) {
-            newInput = FormulaReferenceAdjuster.adjustReferences(
-              sourceCell.rawInput,
-              deltaRows: deltaRows,
-            );
-            engine.setCellInput(
-              worksheet,
-              targetCoord,
-              newInput,
-              workbook: workbook,
-            );
-            final updated = worksheet.getCell(targetCoord);
-            if (updated != null) {
-              worksheet.setCell(updated.copyWith(style: sourceCell.style));
-            }
-          } else {
-            if (engine.dependencyGraph.hasFormula(targetCoord)) {
-              engine.dependencyGraph.removeFormula(targetCoord);
-            }
-            final newCell = Cell.fromInput(
-              targetCoord,
-              newInput,
-              style: sourceCell.style,
-            );
-            worksheet.setCell(newCell);
+        } else if (newInput.startsWith('=')) {
+          engine.setCellInput(
+            worksheet,
+            targetCoord,
+            newInput,
+            workbook: workbook,
+          );
+          final updated = worksheet.getCell(targetCoord);
+          if (updated != null) {
+            worksheet.setCell(updated.copyWith(style: sourceStyle));
           }
+        } else {
+          if (engine.dependencyGraph.hasFormula(targetCoord)) {
+            engine.dependencyGraph.removeFormula(targetCoord);
+          }
+          final newCell = Cell.fromInput(
+            targetCoord,
+            newInput,
+            style: sourceStyle,
+          );
+          worksheet.setCell(newCell);
         }
       }
     }
@@ -154,45 +202,45 @@ class FillRightCommand extends Command {
 
     for (var r = range.topRow; r <= range.bottomRow; r++) {
       final sourceCell = worksheet.getCell(CellCoordinate(r, range.leftCol));
+      final sourceStyle = sourceCell?.style ?? CellStyle.defaultStyle;
 
-      for (var c = range.leftCol + 1; c <= range.rightCol; c++) {
-        final targetCoord = CellCoordinate(r, c);
+      final fillMap = FillPatternHelper.computeFillRight(
+        worksheet: worksheet,
+        row: r,
+        leftCol: range.leftCol,
+        rightCol: range.rightCol,
+      );
 
-        if (sourceCell == null || sourceCell.isEmpty) {
+      for (final entry in fillMap.entries) {
+        final targetCoord = entry.key;
+        final newInput = entry.value;
+
+        if (newInput == null) {
           worksheet.removeCell(targetCoord);
           if (engine.dependencyGraph.hasFormula(targetCoord)) {
             engine.dependencyGraph.removeFormula(targetCoord);
           }
-        } else {
-          final deltaCols = c - range.leftCol;
-          String newInput = sourceCell.rawInput;
-
-          if (sourceCell.isFormula) {
-            newInput = FormulaReferenceAdjuster.adjustReferences(
-              sourceCell.rawInput,
-              deltaCols: deltaCols,
-            );
-            engine.setCellInput(
-              worksheet,
-              targetCoord,
-              newInput,
-              workbook: workbook,
-            );
-            final updated = worksheet.getCell(targetCoord);
-            if (updated != null) {
-              worksheet.setCell(updated.copyWith(style: sourceCell.style));
-            }
-          } else {
-            if (engine.dependencyGraph.hasFormula(targetCoord)) {
-              engine.dependencyGraph.removeFormula(targetCoord);
-            }
-            final newCell = Cell.fromInput(
-              targetCoord,
-              newInput,
-              style: sourceCell.style,
-            );
-            worksheet.setCell(newCell);
+        } else if (newInput.startsWith('=')) {
+          engine.setCellInput(
+            worksheet,
+            targetCoord,
+            newInput,
+            workbook: workbook,
+          );
+          final updated = worksheet.getCell(targetCoord);
+          if (updated != null) {
+            worksheet.setCell(updated.copyWith(style: sourceStyle));
           }
+        } else {
+          if (engine.dependencyGraph.hasFormula(targetCoord)) {
+            engine.dependencyGraph.removeFormula(targetCoord);
+          }
+          final newCell = Cell.fromInput(
+            targetCoord,
+            newInput,
+            style: sourceStyle,
+          );
+          worksheet.setCell(newCell);
         }
       }
     }
@@ -389,6 +437,8 @@ class InsertRowsCommand extends Command {
 
   final Map<CellCoordinate, Cell> _allCellsBefore = {};
   final Map<int, double> _rowHeightsBefore = {};
+  final Map<CellCoordinate, CellNote> _notesBefore = {};
+  final Map<CellCoordinate, CellComment> _commentsBefore = {};
   bool _executedOnce = false;
 
   @override
@@ -401,6 +451,7 @@ class InsertRowsCommand extends Command {
         _allCellsBefore[cell.coordinate] = cell;
       }
       _rowHeightsBefore.addAll(worksheet.customRowHeights);
+      _snapshotReviewAnnotations(worksheet, _notesBefore, _commentsBefore);
       _executedOnce = true;
     }
 
@@ -417,7 +468,7 @@ class InsertRowsCommand extends Command {
     }
 
     // Clear worksheet cells
-    worksheet.clear();
+    worksheet.clearCells();
 
     // Re-apply unaffected cells with adjusted formula references
     for (final cell in cellsUnchanged) {
@@ -464,19 +515,28 @@ class InsertRowsCommand extends Command {
       }
     }
 
+    _mapReviewAnnotations(
+      worksheet,
+      _notesBefore,
+      _commentsBefore,
+      (coordinate) => coordinate.row >= startRow
+          ? coordinate.copyWith(row: coordinate.row + count)
+          : coordinate,
+    );
     // Rebuild formula dependencies and recalculate
     _rebuildFormulas();
   }
 
   @override
   void undo() {
-    worksheet.clear();
+    worksheet.clearCells();
     for (final cell in _allCellsBefore.values) {
       worksheet.setCell(cell);
     }
     for (final entry in _rowHeightsBefore.entries) {
       worksheet.setRowHeight(entry.key, entry.value);
     }
+    _restoreReviewAnnotations(worksheet, _notesBefore, _commentsBefore);
     _rebuildFormulas();
   }
 
@@ -510,6 +570,8 @@ class DeleteRowsCommand extends Command {
 
   final Map<CellCoordinate, Cell> _allCellsBefore = {};
   final Map<int, double> _rowHeightsBefore = {};
+  final Map<CellCoordinate, CellNote> _notesBefore = {};
+  final Map<CellCoordinate, CellComment> _commentsBefore = {};
   bool _executedOnce = false;
 
   @override
@@ -522,6 +584,7 @@ class DeleteRowsCommand extends Command {
         _allCellsBefore[cell.coordinate] = cell;
       }
       _rowHeightsBefore.addAll(worksheet.customRowHeights);
+      _snapshotReviewAnnotations(worksheet, _notesBefore, _commentsBefore);
       _executedOnce = true;
     }
 
@@ -538,7 +601,7 @@ class DeleteRowsCommand extends Command {
       // Cells in [startRow, startRow + count - 1] are deleted
     }
 
-    worksheet.clear();
+    worksheet.clearCells();
 
     for (final cell in cellsUnchanged) {
       var raw = cell.rawInput;
@@ -583,18 +646,29 @@ class DeleteRowsCommand extends Command {
       }
     }
 
+    _mapReviewAnnotations(worksheet, _notesBefore, _commentsBefore, (
+      coordinate,
+    ) {
+      if (coordinate.row >= startRow && coordinate.row < startRow + count) {
+        return null;
+      }
+      return coordinate.row >= startRow + count
+          ? coordinate.copyWith(row: coordinate.row - count)
+          : coordinate;
+    });
     _rebuildFormulas();
   }
 
   @override
   void undo() {
-    worksheet.clear();
+    worksheet.clearCells();
     for (final cell in _allCellsBefore.values) {
       worksheet.setCell(cell);
     }
     for (final entry in _rowHeightsBefore.entries) {
       worksheet.setRowHeight(entry.key, entry.value);
     }
+    _restoreReviewAnnotations(worksheet, _notesBefore, _commentsBefore);
     _rebuildFormulas();
   }
 
@@ -628,6 +702,8 @@ class InsertColumnsCommand extends Command {
 
   final Map<CellCoordinate, Cell> _allCellsBefore = {};
   final Map<int, double> _colWidthsBefore = {};
+  final Map<CellCoordinate, CellNote> _notesBefore = {};
+  final Map<CellCoordinate, CellComment> _commentsBefore = {};
   bool _executedOnce = false;
 
   @override
@@ -641,6 +717,7 @@ class InsertColumnsCommand extends Command {
         _allCellsBefore[cell.coordinate] = cell;
       }
       _colWidthsBefore.addAll(worksheet.customColumnWidths);
+      _snapshotReviewAnnotations(worksheet, _notesBefore, _commentsBefore);
       _executedOnce = true;
     }
 
@@ -655,7 +732,7 @@ class InsertColumnsCommand extends Command {
       }
     }
 
-    worksheet.clear();
+    worksheet.clearCells();
 
     for (final cell in cellsUnchanged) {
       var raw = cell.rawInput;
@@ -699,18 +776,27 @@ class InsertColumnsCommand extends Command {
       }
     }
 
+    _mapReviewAnnotations(
+      worksheet,
+      _notesBefore,
+      _commentsBefore,
+      (coordinate) => coordinate.col >= startCol
+          ? coordinate.copyWith(col: coordinate.col + count)
+          : coordinate,
+    );
     _rebuildFormulas();
   }
 
   @override
   void undo() {
-    worksheet.clear();
+    worksheet.clearCells();
     for (final cell in _allCellsBefore.values) {
       worksheet.setCell(cell);
     }
     for (final entry in _colWidthsBefore.entries) {
       worksheet.setColumnWidth(entry.key, entry.value);
     }
+    _restoreReviewAnnotations(worksheet, _notesBefore, _commentsBefore);
     _rebuildFormulas();
   }
 
@@ -744,6 +830,8 @@ class DeleteColumnsCommand extends Command {
 
   final Map<CellCoordinate, Cell> _allCellsBefore = {};
   final Map<int, double> _colWidthsBefore = {};
+  final Map<CellCoordinate, CellNote> _notesBefore = {};
+  final Map<CellCoordinate, CellComment> _commentsBefore = {};
   bool _executedOnce = false;
 
   @override
@@ -757,6 +845,7 @@ class DeleteColumnsCommand extends Command {
         _allCellsBefore[cell.coordinate] = cell;
       }
       _colWidthsBefore.addAll(worksheet.customColumnWidths);
+      _snapshotReviewAnnotations(worksheet, _notesBefore, _commentsBefore);
       _executedOnce = true;
     }
 
@@ -772,7 +861,7 @@ class DeleteColumnsCommand extends Command {
       }
     }
 
-    worksheet.clear();
+    worksheet.clearCells();
 
     for (final cell in cellsUnchanged) {
       var raw = cell.rawInput;
@@ -816,18 +905,29 @@ class DeleteColumnsCommand extends Command {
       }
     }
 
+    _mapReviewAnnotations(worksheet, _notesBefore, _commentsBefore, (
+      coordinate,
+    ) {
+      if (coordinate.col >= startCol && coordinate.col < startCol + count) {
+        return null;
+      }
+      return coordinate.col >= startCol + count
+          ? coordinate.copyWith(col: coordinate.col - count)
+          : coordinate;
+    });
     _rebuildFormulas();
   }
 
   @override
   void undo() {
-    worksheet.clear();
+    worksheet.clearCells();
     for (final cell in _allCellsBefore.values) {
       worksheet.setCell(cell);
     }
     for (final entry in _colWidthsBefore.entries) {
       worksheet.setColumnWidth(entry.key, entry.value);
     }
+    _restoreReviewAnnotations(worksheet, _notesBefore, _commentsBefore);
     _rebuildFormulas();
   }
 

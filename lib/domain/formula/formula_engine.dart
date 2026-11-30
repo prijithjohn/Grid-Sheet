@@ -1,5 +1,6 @@
 import '../cell/cell_coordinate.dart';
 import '../cell/cell_model.dart';
+import '../cell/cell_style.dart';
 import '../cell/cell_value.dart';
 import '../workbook/workbook_model.dart';
 import '../worksheet/worksheet_model.dart';
@@ -13,6 +14,7 @@ import 'parser.dart';
 class FormulaEngine {
   final DependencyGraph dependencyGraph;
   final FormulaEvaluator evaluator;
+  bool automaticCalculation = true;
 
   FormulaEngine({DependencyGraph? dependencyGraph, FormulaEvaluator? evaluator})
     : dependencyGraph = dependencyGraph ?? DependencyGraph(),
@@ -49,7 +51,15 @@ class FormulaEngine {
     final style = existingCell?.style;
 
     if (trimmed.isEmpty) {
-      removeCell(worksheet, coordinate, workbook: workbook);
+      if (dependencyGraph.hasFormula(coordinate)) {
+        dependencyGraph.removeFormula(coordinate);
+      }
+      if (style != null && style != CellStyle.defaultStyle) {
+        worksheet.setCell(CellModel.empty(coordinate, style: style));
+      } else {
+        worksheet.removeCell(coordinate);
+      }
+      recalculateDependents(worksheet, [coordinate], workbook: workbook);
       return;
     }
 
@@ -58,7 +68,11 @@ class FormulaEngine {
       final ast = parse(trimmed);
 
       // 2. Register in dependency graph
-      dependencyGraph.setFormula(coordinate, ast);
+      dependencyGraph.setFormula(
+        coordinate,
+        ast,
+        additionalPrecedents: _namedPrecedents(ast, worksheet, workbook),
+      );
 
       // 3. Create evaluation context
       final context = WorksheetEvaluationContext(
@@ -77,8 +91,9 @@ class FormulaEngine {
         );
         worksheet.setCell(cell);
       } else {
-        // Initial evaluation of this cell
-        final computed = evaluator.evaluate(ast, context);
+        final computed = automaticCalculation
+            ? evaluator.evaluate(ast, context)
+            : existingCell?.computedValue ?? const EmptyCellValue();
         final cell = Cell(
           coordinate: coordinate,
           rawInput: rawInput,
@@ -128,7 +143,9 @@ class FormulaEngine {
     Worksheet worksheet,
     Iterable<CellCoordinate> changedCells, {
     Workbook? workbook,
+    bool force = false,
   }) {
+    if (!automaticCalculation && !force) return;
     final plan = dependencyGraph.getRecalculationPlan(changedCells);
 
     final context = WorksheetEvaluationContext(
@@ -165,24 +182,157 @@ class FormulaEngine {
   }
 
   /// Recalculates all formula cells currently populated in [worksheet].
-  void recalculateAll(Worksheet worksheet, {Workbook? workbook}) {
-    // Collect all formula cells
+  void recalculateAll(
+    Worksheet worksheet, {
+    Workbook? workbook,
+    bool force = false,
+  }) {
+    if (!automaticCalculation && !force) return;
+
+    // 1. Register all formula cells in the dependency graph
     for (final cell in worksheet.populatedCells) {
       if (cell.isFormula && !dependencyGraph.hasFormula(cell.coordinate)) {
         final ast = parse(cell.rawInput);
-        dependencyGraph.setFormula(cell.coordinate, ast);
+        dependencyGraph.setFormula(
+          cell.coordinate,
+          ast,
+          additionalPrecedents: _namedPrecedents(ast, worksheet, workbook),
+        );
       }
     }
 
-    final allCoords = dependencyGraph.formulaCells.toList();
-    recalculateDependents(worksheet, allCoords, workbook: workbook);
+    final context = WorksheetEvaluationContext(
+      activeWorksheet: worksheet,
+      workbook: workbook,
+    );
+    final formulaCoordinates = worksheet.populatedCells
+        .where((cell) => cell.isFormula)
+        .map((cell) => cell.coordinate)
+        .toSet();
+    final inDegree = <CellCoordinate, int>{
+      for (final coordinate in formulaCoordinates) coordinate: 0,
+    };
+
+    for (final coordinate in formulaCoordinates) {
+      for (final precedent in dependencyGraph.getPrecedents(coordinate)) {
+        if (formulaCoordinates.contains(precedent)) {
+          inDegree[coordinate] = inDegree[coordinate]! + 1;
+        }
+      }
+    }
+
+    final ready =
+        formulaCoordinates
+            .where((coordinate) => inDegree[coordinate] == 0)
+            .toList()
+          ..sort(_compareCoordinates);
+    final ordered = <CellCoordinate>[];
+
+    while (ready.isNotEmpty) {
+      final coordinate = ready.removeAt(0);
+      ordered.add(coordinate);
+      for (final dependent in dependencyGraph.getDependents(coordinate)) {
+        if (!formulaCoordinates.contains(dependent)) continue;
+        final nextDegree = inDegree[dependent]! - 1;
+        inDegree[dependent] = nextDegree;
+        if (nextDegree == 0) {
+          ready.add(dependent);
+          ready.sort(_compareCoordinates);
+        }
+      }
+    }
+
+    final circular = formulaCoordinates.difference(ordered.toSet());
+    for (final coordinate in circular) {
+      final cell = worksheet.getCell(coordinate);
+      if (cell != null) {
+        worksheet.setCell(
+          cell.copyWith(
+            computedValue: const ErrorCellValue(CellError.circular),
+          ),
+        );
+      }
+    }
+
+    for (final coordinate in ordered) {
+      final ast = dependencyGraph.getFormula(coordinate);
+      final cell = worksheet.getCell(coordinate);
+      if (ast != null && cell != null) {
+        worksheet.setCell(
+          cell.copyWith(computedValue: evaluator.evaluate(ast, context)),
+        );
+      }
+    }
+  }
+
+  int _compareCoordinates(CellCoordinate left, CellCoordinate right) {
+    final row = left.row.compareTo(right.row);
+    return row == 0 ? left.col.compareTo(right.col) : row;
   }
 
   /// Clears and recalculates all formula cells across all worksheets in [workbook].
-  void recalculateWorkbook(Workbook workbook) {
+  void recalculateWorkbook(Workbook workbook, {bool force = false}) {
+    rebuildDependencyGraph(workbook);
+    if (!automaticCalculation && !force) return;
+    for (final sheet in workbook.sheets) {
+      recalculateAll(sheet, workbook: workbook, force: force);
+    }
+  }
+
+  /// Rebuilds formula references without changing cached formula results.
+  void rebuildDependencyGraph(Workbook workbook) {
     clear();
     for (final sheet in workbook.sheets) {
-      recalculateAll(sheet, workbook: workbook);
+      for (final cell in sheet.populatedCells) {
+        if (cell.isFormula) {
+          final ast = parse(cell.rawInput);
+          dependencyGraph.setFormula(
+            cell.coordinate,
+            ast,
+            additionalPrecedents: _namedPrecedents(ast, sheet, workbook),
+          );
+        }
+      }
     }
+  }
+
+  Set<CellCoordinate> _namedPrecedents(
+    FormulaNode root,
+    Worksheet worksheet,
+    Workbook? workbook,
+  ) {
+    if (workbook == null) return {};
+    final names = <String>{};
+
+    void collect(FormulaNode node) {
+      if (node is NameReferenceNode) {
+        names.add(node.name);
+      } else if (node is UnaryOpNode) {
+        collect(node.operand);
+      } else if (node is BinaryOpNode) {
+        collect(node.left);
+        collect(node.right);
+      } else if (node is FunctionCallNode) {
+        for (final argument in node.arguments) {
+          collect(argument);
+        }
+      }
+    }
+
+    collect(root);
+    final coordinates = <CellCoordinate>{};
+    for (final name in names) {
+      final definedName = workbook.getDefinedName(
+        name,
+        scopeSheetId: worksheet.id,
+      );
+      if (definedName == null ||
+          (definedName.targetSheetId != null &&
+              definedName.targetSheetId != worksheet.id)) {
+        continue;
+      }
+      coordinates.addAll(definedName.range.coordinates);
+    }
+    return coordinates;
   }
 }

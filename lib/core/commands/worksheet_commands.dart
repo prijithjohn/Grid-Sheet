@@ -184,6 +184,7 @@ class ResizeColumnCommand extends Command {
   /// New width in logical pixels.
   final double newWidth;
 
+  bool? _previousWasManual;
   double? _previousWidth;
   bool _executedOnce = false;
 
@@ -195,17 +196,21 @@ class ResizeColumnCommand extends Command {
   void execute() {
     if (!_executedOnce) {
       _previousWidth = worksheet.customColumnWidths[colIndex];
+      _previousWasManual = worksheet.isColManuallyResized(colIndex);
       _executedOnce = true;
     }
     worksheet.setColumnWidth(colIndex, newWidth);
+    worksheet.setColManuallyResized(colIndex, true);
   }
 
   @override
   void undo() {
     if (_previousWidth != null) {
       worksheet.setColumnWidth(colIndex, _previousWidth!);
+      worksheet.setColManuallyResized(colIndex, _previousWasManual ?? false);
     } else {
       worksheet.resetColumnWidth(colIndex);
+      worksheet.setColManuallyResized(colIndex, false);
     }
   }
 }
@@ -228,6 +233,7 @@ class ResizeRowCommand extends Command {
   /// New height in logical pixels.
   final double newHeight;
 
+  bool? _previousWasManual;
   double? _previousHeight;
   bool _executedOnce = false;
 
@@ -238,17 +244,21 @@ class ResizeRowCommand extends Command {
   void execute() {
     if (!_executedOnce) {
       _previousHeight = worksheet.customRowHeights[rowIndex];
+      _previousWasManual = worksheet.isRowManuallyResized(rowIndex);
       _executedOnce = true;
     }
     worksheet.setRowHeight(rowIndex, newHeight);
+    worksheet.setRowManuallyResized(rowIndex, true);
   }
 
   @override
   void undo() {
     if (_previousHeight != null) {
       worksheet.setRowHeight(rowIndex, _previousHeight!);
+      worksheet.setRowManuallyResized(rowIndex, _previousWasManual ?? false);
     } else {
       worksheet.resetRowHeight(rowIndex);
+      worksheet.setRowManuallyResized(rowIndex, false);
     }
   }
 }

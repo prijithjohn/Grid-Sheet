@@ -77,6 +77,15 @@ class CsvEngine {
     CsvEncoding encoding = CsvEncoding.utf8,
   }) async {
     final bytes = await file.readAsBytes();
+    return parseBytes(bytes, delimiter: delimiter, encoding: encoding);
+  }
+
+  /// Parses raw byte data into rows with the specified [encoding] and [delimiter].
+  List<List<String>> parseBytes(
+    List<int> bytes, {
+    CsvDelimiter delimiter = CsvDelimiter.comma,
+    CsvEncoding encoding = CsvEncoding.utf8,
+  }) {
     final codec = _codecFor(encoding);
     final content = codec.decode(bytes);
     return parseString(content, delimiter: delimiter);

@@ -10,7 +10,7 @@ void main() {
       expect(workbook.sheetCount, 1);
       expect(workbook.activeSheetIndex, 0);
       expect(workbook.activeSheet.name, 'Sheet1');
-      expect(workbook.title, 'Untitled.gsheet');
+      expect(workbook.title, 'Book1.xlsx');
     });
 
     test('initializes with provided sheets', () {

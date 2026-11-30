@@ -1,7 +1,10 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:grid_sheet/domain/formula/formula_engine.dart';
 import 'package:grid_sheet/domain/cell/cell_coordinate.dart';
+import 'package:grid_sheet/domain/cell/cell_range.dart';
 import 'package:grid_sheet/domain/cell/cell_value.dart';
+import 'package:grid_sheet/domain/workbook/defined_name.dart';
+import 'package:grid_sheet/domain/workbook/workbook_model.dart';
 import 'package:grid_sheet/domain/worksheet/worksheet_model.dart';
 
 /// Creates a thin helper that reads computed value of a cell by A1 address.
@@ -79,6 +82,45 @@ void main() {
     // Automatic recalculation of dependents
     // -------------------------------------------------------------------------
     group('automatic recalculation', () {
+      test('named range values participate in dependency recalculation', () {
+        final workbook = Workbook(id: 'workbook', initialSheets: [sheet]);
+        workbook.setDefinedName(
+          DefinedName(
+            name: 'InputValues',
+            range: CellRange.fromA1('A1:A2'),
+            targetSheetId: sheet.id,
+          ),
+        );
+        engine.setCellInput(
+          sheet,
+          CellCoordinate.fromA1('A1'),
+          '4',
+          workbook: workbook,
+        );
+        engine.setCellInput(
+          sheet,
+          CellCoordinate.fromA1('A2'),
+          '6',
+          workbook: workbook,
+        );
+        engine.setCellInput(
+          sheet,
+          CellCoordinate.fromA1('B1'),
+          '=SUM(InputValues)',
+          workbook: workbook,
+        );
+
+        expect(computed(sheet, 'B1'), const NumberCellValue(10));
+
+        engine.setCellInput(
+          sheet,
+          CellCoordinate.fromA1('A2'),
+          '9',
+          workbook: workbook,
+        );
+        expect(computed(sheet, 'B1'), const NumberCellValue(13));
+      });
+
       test('dependent formula updates when precedent changes', () {
         engine.setCellInput(sheet, CellCoordinate.fromA1('A1'), '5');
         engine.setCellInput(sheet, CellCoordinate.fromA1('B1'), '=A1*2');

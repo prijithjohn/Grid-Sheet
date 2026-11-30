@@ -24,6 +24,7 @@ class ColumnFilterCriteria {
     this.textEquals,
     this.numericOp,
     this.numericValue,
+    this.selectedValues,
     this.showBlanks = true,
     this.hideBlanks = false,
   });
@@ -40,6 +41,9 @@ class ColumnFilterCriteria {
   /// Numeric reference value to compare against.
   final double? numericValue;
 
+  /// Exact displayed values to keep; null means no value-list condition.
+  final Set<String>? selectedValues;
+
   /// Whether blank cells should be shown.
   final bool showBlanks;
 
@@ -51,6 +55,7 @@ class ColumnFilterCriteria {
       textContains != null ||
       textEquals != null ||
       (numericOp != null && numericValue != null) ||
+      selectedValues != null ||
       hideBlanks;
 
   /// Evaluates whether [cell] satisfies this filter criteria.
@@ -59,6 +64,9 @@ class ColumnFilterCriteria {
 
     if (isBlank) {
       if (hideBlanks) return false;
+      if (selectedValues != null && !selectedValues!.contains('')) {
+        return false;
+      }
       // If any specific condition is configured, blanks do not satisfy it
       if (textContains != null ||
           textEquals != null ||
@@ -69,6 +77,10 @@ class ColumnFilterCriteria {
     }
 
     final displayText = cell.displayValue;
+
+    if (selectedValues != null && !selectedValues!.contains(displayText)) {
+      return false;
+    }
 
     // Text contains
     if (textContains != null && textContains!.isNotEmpty) {
@@ -119,6 +131,42 @@ class ColumnFilterCriteria {
 
     return true;
   }
+
+  Map<String, dynamic> toJson() => {
+    if (textContains != null) 'textContains': textContains,
+    if (textEquals != null) 'textEquals': textEquals,
+    if (numericOp != null) 'numericOp': numericOp!.name,
+    if (numericValue != null) 'numericValue': numericValue,
+    if (selectedValues != null) 'selectedValues': selectedValues!.toList(),
+    'showBlanks': showBlanks,
+    'hideBlanks': hideBlanks,
+  };
+
+  factory ColumnFilterCriteria.fromJson(Map<String, dynamic> json) {
+    final opName = json['numericOp'];
+    NumericFilterOp? numericOp;
+    if (opName is String) {
+      for (final op in NumericFilterOp.values) {
+        if (op.name == opName) {
+          numericOp = op;
+          break;
+        }
+      }
+    }
+
+    final values = json['selectedValues'];
+    return ColumnFilterCriteria(
+      textContains: json['textContains'] as String?,
+      textEquals: json['textEquals'] as String?,
+      numericOp: numericOp,
+      numericValue: (json['numericValue'] as num?)?.toDouble(),
+      selectedValues: values is List
+          ? values.map((value) => value.toString()).toSet()
+          : null,
+      showBlanks: json['showBlanks'] as bool? ?? true,
+      hideBlanks: json['hideBlanks'] as bool? ?? false,
+    );
+  }
 }
 
 /// Represents an active tabular filter applied over a [range] on a worksheet.
@@ -140,6 +188,7 @@ class WorksheetFilter {
 
   /// Sets or updates filter criteria on column [colIndex].
   void setColumnFilter(int colIndex, ColumnFilterCriteria criteria) {
+    if (colIndex < range.leftCol || colIndex > range.rightCol) return;
     if (criteria.isActive) {
       _columnFilters[colIndex] = criteria;
     } else {
@@ -182,5 +231,60 @@ class WorksheetFilter {
         worksheet.setRowHidden(r, true);
       }
     }
+  }
+
+  Map<String, dynamic> toJson() => {
+    'range': {
+      'topRow': range.topRow,
+      'bottomRow': range.bottomRow,
+      'leftCol': range.leftCol,
+      'rightCol': range.rightCol,
+    },
+    'columnFilters': {
+      for (final entry in _columnFilters.entries)
+        entry.key.toString(): entry.value.toJson(),
+    },
+  };
+
+  factory WorksheetFilter.fromJson(Map<String, dynamic> json) {
+    final rangeJson = json['range'];
+    if (rangeJson is! Map<String, dynamic>) {
+      throw const FormatException('Filter range must be an object.');
+    }
+
+    int readBound(String key) {
+      final value = rangeJson[key];
+      if (value is! num || value < 0) {
+        throw FormatException('Invalid filter range bound: $key.');
+      }
+      return value.toInt();
+    }
+
+    final filter = WorksheetFilter(
+      range: CellRange.fromBounds(
+        topRow: readBound('topRow'),
+        bottomRow: readBound('bottomRow'),
+        leftCol: readBound('leftCol'),
+        rightCol: readBound('rightCol'),
+      ),
+    );
+    final filtersJson = json['columnFilters'];
+    if (filtersJson is Map<String, dynamic>) {
+      for (final entry in filtersJson.entries) {
+        final column = int.tryParse(entry.key);
+        final criteriaJson = entry.value;
+        if (column == null ||
+            column < filter.range.leftCol ||
+            column > filter.range.rightCol ||
+            criteriaJson is! Map<String, dynamic>) {
+          continue;
+        }
+        filter.setColumnFilter(
+          column,
+          ColumnFilterCriteria.fromJson(criteriaJson),
+        );
+      }
+    }
+    return filter;
   }
 }

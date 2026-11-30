@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../app/state/selection_state.dart';
 import '../../../app/state/workbook_state.dart';
+import '../../../core/responsive/responsive_layout.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_dimensions.dart';
 import '../../../core/theme/app_typography.dart';
@@ -23,16 +24,32 @@ class ColumnHeaderStrip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final worksheet = state.activeWorksheet;
+    if (!worksheet.showHeadings) return const SizedBox.shrink();
     final selection = state.selection;
 
-    // Calculate visible columns (0-indexed)
-    double currentX = 0;
-    int col = 0;
+    final frozenCols = worksheet.frozenCols;
+    final frozenWidth = worksheet.getColumnOffset(frozenCols);
+    int col;
     final visibleCols = <_VisibleColInfo>[];
 
+    for (var frozenCol = 0; frozenCol < frozenCols; frozenCol++) {
+      visibleCols.add(
+        _VisibleColInfo(
+          colIndex: frozenCol,
+          startX: worksheet.getColumnOffset(frozenCol),
+          width: worksheet.getColumnWidth(frozenCol),
+        ),
+      );
+    }
+
+    final startCol = worksheet.getColumnAtOffset(scrollX + frozenWidth);
+    double currentX = worksheet.getColumnOffset(
+      startCol < frozenCols ? frozenCols : startCol,
+    );
+    col = startCol < frozenCols ? frozenCols : startCol;
     while (currentX < scrollX + viewportWidth && col < CellCoordinate.maxCols) {
       final width = worksheet.getColumnWidth(col);
-      if (currentX + width >= scrollX) {
+      if (currentX + width >= scrollX + frozenWidth) {
         visibleCols.add(
           _VisibleColInfo(
             colIndex: col,
@@ -44,6 +61,9 @@ class ColumnHeaderStrip extends StatelessWidget {
       currentX += width;
       col++;
     }
+
+    final isTouch = ResponsiveBreakpoints.isTouchPreferred(context);
+    final handleWidth = isTouch ? 24.0 : 8.0;
 
     return Container(
       height: AppDimensions.columnHeaderHeight,
@@ -67,14 +87,15 @@ class ColumnHeaderStrip extends StatelessWidget {
             ),
           for (final info in visibleCols)
             Positioned(
-              left: info.startX + info.width - 4,
+              left: info.startX + info.width - (handleWidth / 2),
               top: 0,
-              width: 8,
+              width: handleWidth,
               height: AppDimensions.columnHeaderHeight,
               child: _ColumnResizeHandle(
                 initialWidth: info.width,
                 onResize: (newWidth) =>
                     state.resizeColumn(info.colIndex, newWidth),
+                onAutoFit: () => state.autoFitColumn(info.colIndex),
               ),
             ),
         ],
@@ -147,10 +168,12 @@ class _ColumnResizeHandle extends StatefulWidget {
   const _ColumnResizeHandle({
     required this.initialWidth,
     required this.onResize,
+    this.onAutoFit,
   });
 
   final double initialWidth;
   final void Function(double newWidth) onResize;
+  final VoidCallback? onAutoFit;
 
   @override
   State<_ColumnResizeHandle> createState() => _ColumnResizeHandleState();
@@ -158,30 +181,42 @@ class _ColumnResizeHandle extends StatefulWidget {
 
 class _ColumnResizeHandleState extends State<_ColumnResizeHandle> {
   double? _dragCurrentWidth;
+  int _lastTapTime = 0;
 
   @override
   Widget build(BuildContext context) {
     return MouseRegion(
       cursor: SystemMouseCursors.resizeColumn,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onHorizontalDragStart: (_) {
-          _dragCurrentWidth = widget.initialWidth;
-        },
-        onHorizontalDragUpdate: (details) {
-          if (_dragCurrentWidth != null) {
-            final newWidth = (_dragCurrentWidth! + details.delta.dx).clamp(
-              AppDimensions.minColumnWidth,
-              800.0,
-            );
-            _dragCurrentWidth = newWidth;
-            widget.onResize(newWidth);
+      child: Listener(
+        onPointerDown: (_) {
+          final now = DateTime.now().millisecondsSinceEpoch;
+          if (now - _lastTapTime < 350) {
+            widget.onAutoFit?.call();
+            _lastTapTime = 0;
+          } else {
+            _lastTapTime = now;
           }
         },
-        onHorizontalDragEnd: (_) {
-          _dragCurrentWidth = null;
-        },
-        child: const SizedBox.expand(),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onHorizontalDragStart: (_) {
+            _dragCurrentWidth = widget.initialWidth;
+          },
+          onHorizontalDragUpdate: (details) {
+            if (_dragCurrentWidth != null) {
+              final newWidth = (_dragCurrentWidth! + details.delta.dx).clamp(
+                AppDimensions.minColumnWidth,
+                800.0,
+              );
+              _dragCurrentWidth = newWidth;
+              widget.onResize(newWidth);
+            }
+          },
+          onHorizontalDragEnd: (_) {
+            _dragCurrentWidth = null;
+          },
+          child: const SizedBox.expand(),
+        ),
       ),
     );
   }
