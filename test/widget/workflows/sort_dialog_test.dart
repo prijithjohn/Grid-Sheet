@@ -63,5 +63,56 @@ void main() {
       expect(sheet.getCell(const CellCoordinate(2, 0))?.rawInput, 'Bob');
       expect(sheet.getCell(const CellCoordinate(3, 0))?.rawInput, 'Charlie');
     });
+
+    testWidgets('adds a secondary sort level to break primary ties', (
+      tester,
+    ) async {
+      final workbook = Workbook.createDefault();
+      final sheet = workbook.sheets[0];
+      final rows = [
+        ['Team', 'Name'],
+        ['Sales', 'Zoe'],
+        ['Sales', 'Amy'],
+        ['Tech', 'Mia'],
+      ];
+      for (var row = 0; row < rows.length; row++) {
+        for (var col = 0; col < rows[row].length; col++) {
+          sheet.setCell(
+            Cell.fromInput(CellCoordinate(row, col), rows[row][col]),
+          );
+        }
+      }
+
+      final state = WorkbookState(initialWorkbook: workbook);
+      state.selectRange(
+        CellRange(const CellCoordinate(0, 0), const CellCoordinate(3, 1)),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => ElevatedButton(
+                onPressed: () => SortDialog.show(context, state: state),
+                child: const Text('Open Sort'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Open Sort'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('My data has headers'));
+      await tester.tap(find.byKey(const Key('add_sort_level')));
+      await tester.pumpAndSettle();
+      expect(find.text('Then by:'), findsOneWidget);
+      await tester.tap(find.text('Sort').last);
+      await tester.pumpAndSettle();
+
+      expect(sheet.getCell(const CellCoordinate(0, 0))?.rawInput, 'Team');
+      expect(sheet.getCell(const CellCoordinate(1, 1))?.rawInput, 'Amy');
+      expect(sheet.getCell(const CellCoordinate(2, 1))?.rawInput, 'Zoe');
+      expect(sheet.getCell(const CellCoordinate(3, 1))?.rawInput, 'Mia');
+    });
   });
 }

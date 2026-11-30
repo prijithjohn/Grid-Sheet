@@ -78,6 +78,7 @@ class FormulaReferenceAdjuster {
           result.substring(token.position + token.lexeme.length);
     }
 
+    result = result.replaceAll('#REF!:#REF!', '#REF!');
     return '=$result';
   }
 

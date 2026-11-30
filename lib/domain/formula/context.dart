@@ -1,4 +1,5 @@
 import '../cell/cell_coordinate.dart';
+import '../cell/cell_model.dart';
 import '../cell/cell_range.dart';
 import '../cell/cell_value.dart';
 import '../workbook/workbook_model.dart';
@@ -17,6 +18,9 @@ abstract class EvaluationContext {
 
   /// Retrieves an iterable of evaluated [CellValue]s for all coordinates in [range].
   Iterable<CellValue> getRangeValues(CellRange range, {String? sheetName});
+
+  /// Retrieves the [Cell] entity at [coordinate] on [sheetName] (or active sheet).
+  Cell? getCell(CellCoordinate coordinate, {String? sheetName});
 }
 
 /// Standard in-memory evaluation context operating on a [Worksheet] (and optional [Workbook]).
@@ -41,6 +45,12 @@ class WorksheetEvaluationContext implements EvaluationContext {
       return activeWorksheet;
     }
     return activeWorksheet;
+  }
+
+  @override
+  Cell? getCell(CellCoordinate coordinate, {String? sheetName}) {
+    final sheet = _resolveSheet(sheetName);
+    return sheet.getCell(coordinate);
   }
 
   @override

@@ -3,9 +3,11 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:path/path.dart' as p;
 
 import '../../domain/domain.dart';
+import '../import_export/xlsx_service.dart';
 import 'workbook_persistence.dart';
 
 /// High-level result of a user-facing file operation.
@@ -92,14 +94,26 @@ class WorkbookFileService {
     String? initialDirectory,
   }) async {
     String? outputPath;
+    final defaultName = suggestedName ?? 'Book1.xlsx';
     try {
-      final jsonString = _persistence.serializer.encode(workbook);
+      final isXlsx = defaultName.toLowerCase().endsWith('.xlsx');
+      final Uint8List bytes;
+      if (isXlsx) {
+        bytes = XlsxService().exportXlsx(workbook);
+      } else {
+        final jsonString = _persistence.serializer.encode(workbook);
+        bytes = Uint8List.fromList(utf8.encode(jsonString));
+      }
+
       final uri = await FilePicker.saveFile(
-        dialogTitle: 'Save Workbook',
-        fileName: suggestedName ?? 'Untitled.gsheet',
-        bytes: Uint8List.fromList(utf8.encode(jsonString)),
+        dialogTitle: 'Save Workbook As',
+        fileName: defaultName,
+        bytes: bytes,
         initialDirectory: initialDirectory,
       );
+      if (kIsWeb) {
+        return FileOperationResult.success(savedPath: defaultName);
+      }
       if (uri != null) {
         outputPath = uri.toFilePath();
       }
@@ -109,9 +123,10 @@ class WorkbookFileService {
 
     if (outputPath == null) return const FileOperationResult.cancelled();
 
-    // Ensure correct extension
-    if (!outputPath.toLowerCase().endsWith('.gsheet')) {
-      outputPath = '$outputPath.gsheet';
+    // Ensure correct extension without duplicating
+    final lower = outputPath.toLowerCase();
+    if (!lower.endsWith('.xlsx') && !lower.endsWith('.gsheet')) {
+      outputPath = '$outputPath.xlsx';
     }
 
     final result = await _persistence.save(workbook, outputPath);
@@ -126,9 +141,31 @@ class WorkbookFileService {
   // ---------------------------------------------------------------------------
 
   /// Opens a workbook from [filePath] directly (no picker dialog).
+  /// Supports both `.gsheet` and `.xlsx` files.
   ///
   /// Returns the loaded [Workbook] or a descriptive error.
   Future<FileOperationResult> openFromPath(String filePath) async {
+    final lower = filePath.toLowerCase();
+    if (lower.endsWith('.xlsx') || lower.endsWith('.xls')) {
+      try {
+        final file = File(filePath);
+        if (!await file.exists()) {
+          return FileOperationResult.error('File not found: $filePath');
+        }
+        final bytes = await file.readAsBytes();
+        final wb = XlsxService().importXlsx(
+          bytes,
+          defaultTitle: p.basename(filePath),
+        );
+        return FileOperationResult.success(
+          savedPath: filePath,
+          loadedWorkbook: wb,
+        );
+      } catch (e) {
+        return FileOperationResult.error('Failed to import Excel workbook: $e');
+      }
+    }
+
     final result = await _persistence.load(filePath);
     if (result.workbook != null) {
       return FileOperationResult.success(
@@ -140,6 +177,7 @@ class WorkbookFileService {
   }
 
   /// Shows a native file picker and opens the selected workbook.
+  /// Works across both Web and Desktop, supporting `.gsheet` and `.xlsx`.
   ///
   /// Returns [FileOperationResult.cancelled] if the user dismisses the dialog.
   /// Returns [FileOperationResult.error] if the file cannot be loaded.
@@ -148,9 +186,9 @@ class WorkbookFileService {
     List<PlatformFile> picked = [];
     try {
       picked = await FilePicker.pickFiles(
-        dialogTitle: 'Open Workbook',
+        dialogTitle: 'Open Grid Sheet or Excel Workbook',
         type: FileType.custom,
-        allowedExtensions: ['gsheet'],
+        allowedExtensions: ['gsheet', 'xlsx', 'xls'],
         initialDirectory: initialDirectory,
       );
     } catch (_) {
@@ -161,25 +199,42 @@ class WorkbookFileService {
       return const FileOperationResult.cancelled();
     }
 
-    final filePath = picked.first.path;
-    if (filePath == null) {
-      return const FileOperationResult.error(
-        'Could not read selected file path',
-      );
+    final fileData = picked.first;
+    if (kIsWeb || fileData.path == null) {
+      try {
+        final bytes = await fileData.xFile.readAsBytes();
+        if (bytes.isEmpty) {
+          return const FileOperationResult.error('The selected file is empty.');
+        }
+        final isXlsx =
+            fileData.name.toLowerCase().endsWith('.xlsx') ||
+            fileData.name.toLowerCase().endsWith('.xls');
+        final Workbook wb;
+        if (isXlsx) {
+          wb = XlsxService().importXlsx(bytes, defaultTitle: fileData.name);
+        } else {
+          wb = _persistence.serializer.decode(utf8.decode(bytes));
+        }
+        return FileOperationResult.success(
+          savedPath: fileData.name,
+          loadedWorkbook: wb,
+        );
+      } catch (e) {
+        return FileOperationResult.error('Failed to parse workbook: $e');
+      }
     }
 
-    return openFromPath(filePath);
+    return openFromPath(fileData.path!);
   }
 
   // ---------------------------------------------------------------------------
   // Recovery
   // ---------------------------------------------------------------------------
 
-  /// Returns the recovery directory for the current platform.
-  ///
   /// Uses a `recovery` subdirectory alongside the workbook file if possible,
   /// otherwise falls back to a temp directory.
   String getRecoveryDir({String? currentFilePath}) {
+    if (kIsWeb) return '';
     if (currentFilePath != null && currentFilePath.isNotEmpty) {
       return p.join(p.dirname(currentFilePath), '.gsheet_recovery');
     }

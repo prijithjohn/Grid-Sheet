@@ -129,7 +129,12 @@ class ClearFormulaRangeCommand extends Command {
       if (engine.dependencyGraph.hasFormula(coord)) {
         engine.dependencyGraph.removeFormula(coord);
       }
-      worksheet.removeCell(coord);
+      final existing = worksheet.getCell(coord);
+      if (existing != null && existing.style != CellStyle.defaultStyle) {
+        worksheet.setCell(CellModel.empty(coord, style: existing.style));
+      } else {
+        worksheet.removeCell(coord);
+      }
     }
 
     if (populatedCoords.isNotEmpty) {

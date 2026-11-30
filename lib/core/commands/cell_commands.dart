@@ -127,16 +127,31 @@ class FormatRangeCommand extends Command {
   @override
   String get description => customDescription ?? 'Format Range ${range.a1}';
 
+  Iterable<CellCoordinate> _targetCoordinates() {
+    if (range.cellCount <= 10000) {
+      return range.coordinates;
+    }
+    final coords = <CellCoordinate>{};
+    for (final cell in worksheet.populatedCells) {
+      if (range.contains(cell.coordinate)) {
+        coords.add(cell.coordinate);
+      }
+    }
+    coords.add(CellCoordinate(range.topRow, range.leftCol));
+    return coords;
+  }
+
   @override
   void execute() {
+    final coords = _targetCoordinates();
     if (!_executedOnce) {
-      for (final coord in range.coordinates) {
+      for (final coord in coords) {
         _previousCells[coord] = worksheet.getCell(coord);
       }
       _executedOnce = true;
     }
 
-    for (final coord in range.coordinates) {
+    for (final coord in coords) {
       final existing = worksheet.getCell(coord);
       final currentStyle = existing?.style ?? CellStyle.defaultStyle;
       final newStyle = styleUpdater(currentStyle);
@@ -151,8 +166,282 @@ class FormatRangeCommand extends Command {
 
   @override
   void undo() {
-    for (final coord in range.coordinates) {
-      final prev = _previousCells[coord];
+    for (final entry in _previousCells.entries) {
+      final coord = entry.key;
+      final prev = entry.value;
+      if (prev == null) {
+        worksheet.removeCell(coord);
+      } else {
+        worksheet.setCell(prev);
+      }
+    }
+  }
+}
+
+/// Reversible command that pastes a 2D block of cells (either rich Cell objects or string rows)
+/// starting at [origin], adjusting relative formula references and preserving cell styling.
+class PasteCellsCommand extends Command {
+  PasteCellsCommand({
+    required this.worksheet,
+    required this.origin,
+    required this.engine,
+    this.workbook,
+    this.richCells,
+    this.textRows,
+    this.sourceOrigin,
+  });
+
+  final Worksheet worksheet;
+  final CellCoordinate origin;
+  final FormulaEngine engine;
+  final Workbook? workbook;
+  final List<List<Cell?>>? richCells;
+  final List<List<String>>? textRows;
+  final CellCoordinate? sourceOrigin;
+
+  final Map<CellCoordinate, Cell?> _previousCells = {};
+  bool _executedOnce = false;
+
+  @override
+  String get description => 'Paste Cells at ${origin.a1}';
+
+  @override
+  void execute() {
+    final rowCount = richCells?.length ?? textRows?.length ?? 0;
+    if (rowCount == 0) return;
+
+    if (!_executedOnce) {
+      for (var r = 0; r < rowCount; r++) {
+        final colCount = richCells?[r].length ?? textRows?[r].length ?? 0;
+        for (var c = 0; c < colCount; c++) {
+          final targetCoord = CellCoordinate(
+            (origin.row + r).clamp(0, CellCoordinate.maxRows - 1),
+            (origin.col + c).clamp(0, CellCoordinate.maxCols - 1),
+          );
+          _previousCells[targetCoord] = worksheet.getCell(targetCoord);
+        }
+      }
+      _executedOnce = true;
+    }
+
+    final deltaRows = sourceOrigin != null ? origin.row - sourceOrigin!.row : 0;
+    final deltaCols = sourceOrigin != null ? origin.col - sourceOrigin!.col : 0;
+
+    for (var r = 0; r < rowCount; r++) {
+      final colCount = richCells?[r].length ?? textRows?[r].length ?? 0;
+      for (var c = 0; c < colCount; c++) {
+        final targetCoord = CellCoordinate(
+          (origin.row + r).clamp(0, CellCoordinate.maxRows - 1),
+          (origin.col + c).clamp(0, CellCoordinate.maxCols - 1),
+        );
+
+        if (richCells != null) {
+          final sourceCell = richCells![r][c];
+          if (sourceCell == null || sourceCell.isEmpty) {
+            final destStyle = worksheet.getCell(targetCoord)?.style;
+            if (destStyle != null && destStyle != CellStyle.defaultStyle) {
+              worksheet.setCell(Cell.empty(targetCoord, style: destStyle));
+            } else {
+              worksheet.removeCell(targetCoord);
+            }
+            if (engine.dependencyGraph.hasFormula(targetCoord)) {
+              engine.dependencyGraph.removeFormula(targetCoord);
+            }
+          } else if (sourceCell.isFormula) {
+            final adjusted = FormulaReferenceAdjuster.adjustReferences(
+              sourceCell.rawInput,
+              deltaRows: deltaRows,
+              deltaCols: deltaCols,
+            );
+            engine.setCellInput(
+              worksheet,
+              targetCoord,
+              adjusted,
+              workbook: workbook,
+            );
+            final updated = worksheet.getCell(targetCoord);
+            if (updated != null) {
+              worksheet.setCell(updated.copyWith(style: sourceCell.style));
+            }
+          } else {
+            if (engine.dependencyGraph.hasFormula(targetCoord)) {
+              engine.dependencyGraph.removeFormula(targetCoord);
+            }
+            final newCell = Cell.fromInput(
+              targetCoord,
+              sourceCell.rawInput,
+              style: sourceCell.style,
+            );
+            worksheet.setCell(newCell);
+          }
+        } else if (textRows != null) {
+          final text = textRows![r][c];
+          final prev = _previousCells[targetCoord];
+          final destStyle = prev?.style ?? CellStyle.defaultStyle;
+
+          if (text.isEmpty) {
+            if (destStyle != CellStyle.defaultStyle) {
+              worksheet.setCell(Cell.empty(targetCoord, style: destStyle));
+            } else {
+              worksheet.removeCell(targetCoord);
+            }
+            if (engine.dependencyGraph.hasFormula(targetCoord)) {
+              engine.dependencyGraph.removeFormula(targetCoord);
+            }
+          } else if (text.startsWith('=')) {
+            engine.setCellInput(
+              worksheet,
+              targetCoord,
+              text,
+              workbook: workbook,
+            );
+            final updated = worksheet.getCell(targetCoord);
+            if (updated != null && destStyle != CellStyle.defaultStyle) {
+              worksheet.setCell(updated.copyWith(style: destStyle));
+            }
+          } else {
+            if (engine.dependencyGraph.hasFormula(targetCoord)) {
+              engine.dependencyGraph.removeFormula(targetCoord);
+            }
+            final newCell = Cell.fromInput(targetCoord, text, style: destStyle);
+            worksheet.setCell(newCell);
+          }
+        }
+      }
+    }
+
+    engine.recalculateAll(worksheet, workbook: workbook);
+  }
+
+  @override
+  void undo() {
+    for (final entry in _previousCells.entries) {
+      final coord = entry.key;
+      final prev = entry.value;
+      if (prev == null) {
+        worksheet.removeCell(coord);
+        if (engine.dependencyGraph.hasFormula(coord)) {
+          engine.dependencyGraph.removeFormula(coord);
+        }
+      } else {
+        if (prev.isFormula) {
+          engine.setCellInput(
+            worksheet,
+            coord,
+            prev.rawInput,
+            workbook: workbook,
+          );
+        } else {
+          if (engine.dependencyGraph.hasFormula(coord)) {
+            engine.dependencyGraph.removeFormula(coord);
+          }
+          worksheet.setCell(prev);
+        }
+      }
+    }
+    engine.recalculateAll(worksheet, workbook: workbook);
+  }
+}
+
+/// Reversible command that applies border styling (color, thickness, placement)
+/// across a bounding [range] with perimeter and individual side options.
+class FormatRangeBordersCommand extends Command {
+  FormatRangeBordersCommand({
+    required this.worksheet,
+    required this.range,
+    this.top,
+    this.bottom,
+    this.left,
+    this.right,
+    this.isOutsideOnly = false,
+    this.clearExisting = false,
+    this.description = 'Format Borders',
+  });
+
+  final Worksheet worksheet;
+  final CellRange range;
+  final CellBorderSide? top;
+  final CellBorderSide? bottom;
+  final CellBorderSide? left;
+  final CellBorderSide? right;
+  final bool isOutsideOnly;
+  final bool clearExisting;
+
+  @override
+  final String description;
+
+  final Map<CellCoordinate, CellModel?> _previousCells = {};
+  bool _executedOnce = false;
+
+  Iterable<CellCoordinate> _targetCoordinates() {
+    if (range.cellCount <= 10000) {
+      return range.coordinates;
+    }
+    final coords = <CellCoordinate>{};
+    for (final cell in worksheet.populatedCells) {
+      if (range.contains(cell.coordinate)) {
+        coords.add(cell.coordinate);
+      }
+    }
+    coords.add(CellCoordinate(range.topRow, range.leftCol));
+    return coords;
+  }
+
+  @override
+  void execute() {
+    final coords = _targetCoordinates();
+    if (!_executedOnce) {
+      for (final coord in coords) {
+        _previousCells[coord] = worksheet.getCell(coord);
+      }
+      _executedOnce = true;
+    }
+
+    for (final coord in coords) {
+      final existing = worksheet.getCell(coord);
+      final currentStyle = existing?.style ?? CellStyle.defaultStyle;
+      final currentBorders = clearExisting
+          ? CellBorders.none
+          : currentStyle.borders;
+
+      CellBorderSide newTop = currentBorders.top;
+      CellBorderSide newBottom = currentBorders.bottom;
+      CellBorderSide newLeft = currentBorders.left;
+      CellBorderSide newRight = currentBorders.right;
+
+      if (isOutsideOnly) {
+        if (coord.row == range.topRow && top != null) newTop = top!;
+        if (coord.row == range.bottomRow && bottom != null) newBottom = bottom!;
+        if (coord.col == range.leftCol && left != null) newLeft = left!;
+        if (coord.col == range.rightCol && right != null) newRight = right!;
+      } else {
+        if (top != null) newTop = top!;
+        if (bottom != null) newBottom = bottom!;
+        if (left != null) newLeft = left!;
+        if (right != null) newRight = right!;
+      }
+
+      final newBorders = CellBorders(
+        top: newTop,
+        bottom: newBottom,
+        left: newLeft,
+        right: newRight,
+      );
+
+      final newStyle = currentStyle.copyWith(borders: newBorders);
+      if (existing != null) {
+        worksheet.setCell(existing.copyWith(style: newStyle));
+      } else {
+        worksheet.setCell(CellModel.empty(coord, style: newStyle));
+      }
+    }
+  }
+
+  @override
+  void undo() {
+    for (final entry in _previousCells.entries) {
+      final coord = entry.key;
+      final prev = entry.value;
       if (prev == null) {
         worksheet.removeCell(coord);
       } else {

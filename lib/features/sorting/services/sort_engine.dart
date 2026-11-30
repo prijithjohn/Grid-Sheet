@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import '../../../domain/domain.dart';
 import '../models/sort_options.dart';
 
@@ -23,50 +25,8 @@ class SortEngine {
   ) {
     final range = options.range;
     final startRow = options.hasHeader ? range.topRow + 1 : range.topRow;
-    final endRow = range.bottomRow;
-
-    if (startRow >= endRow) {
-      // Nothing to sort (0 or 1 data row)
-      return {};
-    }
-
-    // 1. Extract row slices
-    final rowEntries = <_RowEntry>[];
-    for (var r = startRow; r <= endRow; r++) {
-      final cells = <Cell?>[];
-      for (var c = range.leftCol; c <= range.rightCol; c++) {
-        cells.add(worksheet.getCell(CellCoordinate(r, c)));
-      }
-      rowEntries.add(_RowEntry(originalRow: r, cells: cells));
-    }
-
-    // 2. Sort row slices stably
-    final sortColOffset = options.sortColumn - range.leftCol;
-
-    rowEntries.sort((a, b) {
-      final cellA = (sortColOffset >= 0 && sortColOffset < a.cells.length)
-          ? a.cells[sortColOffset]
-          : null;
-      final cellB = (sortColOffset >= 0 && sortColOffset < b.cells.length)
-          ? b.cells[sortColOffset]
-          : null;
-
-      final aEmpty = cellA == null || cellA.isEmpty;
-      final bEmpty = cellB == null || cellB.isEmpty;
-
-      if (aEmpty && bEmpty) {
-        return a.originalRow.compareTo(b.originalRow);
-      }
-      if (aEmpty) return 1; // blanks always at bottom
-      if (bEmpty) return -1; // blanks always at bottom
-
-      final cmp = compareCells(cellA, cellB);
-      if (cmp != 0) {
-        return options.ascending ? cmp : -cmp;
-      }
-      // Stable sort tie-breaker: original row index
-      return a.originalRow.compareTo(b.originalRow);
-    });
+    final rowEntries = _sortedRows(worksheet, options);
+    if (rowEntries.isEmpty) return {};
 
     // 3. Map sorted row entries to their destination coordinates
     final resultMap = <CellCoordinate, Cell?>{};
@@ -106,6 +66,58 @@ class SortEngine {
     return resultMap;
   }
 
+  /// Returns source row indices in their sorted destination order.
+  ///
+  /// The header, when present, is excluded because it remains fixed.
+  List<int> sortedSourceRows(Worksheet worksheet, SortOptions options) =>
+      _sortedRows(
+        worksheet,
+        options,
+      ).map((entry) => entry.originalRow).toList(growable: false);
+
+  List<_RowEntry> _sortedRows(Worksheet worksheet, SortOptions options) {
+    final range = options.range;
+    final startRow = options.hasHeader ? range.topRow + 1 : range.topRow;
+    final effectiveBottomRow = math.min(
+      range.bottomRow,
+      math.max(startRow, worksheet.maxPopulatedRow),
+    );
+    final effectiveRightCol = math.min(
+      range.rightCol,
+      math.max(range.leftCol, worksheet.maxPopulatedCol),
+    );
+    if (startRow > effectiveBottomRow) return [];
+
+    final rowEntries = <_RowEntry>[];
+    for (var row = startRow; row <= effectiveBottomRow; row++) {
+      final cells = <Cell?>[];
+      for (var col = range.leftCol; col <= effectiveRightCol; col++) {
+        cells.add(worksheet.getCell(CellCoordinate(row, col)));
+      }
+      rowEntries.add(_RowEntry(originalRow: row, cells: cells));
+    }
+
+    rowEntries.sort((a, b) {
+      for (final level in options.levels) {
+        final sortColOffset = level.column - range.leftCol;
+        if (sortColOffset < 0 || sortColOffset >= a.cells.length) continue;
+
+        final cellA = a.cells[sortColOffset];
+        final cellB = b.cells[sortColOffset];
+        final aEmpty = cellA == null || cellA.isEmpty;
+        final bEmpty = cellB == null || cellB.isEmpty;
+        if (aEmpty && bEmpty) continue;
+        if (aEmpty) return 1;
+        if (bEmpty) return -1;
+
+        final cmp = compareCells(cellA, cellB);
+        if (cmp != 0) return level.ascending ? cmp : -cmp;
+      }
+      return a.originalRow.compareTo(b.originalRow);
+    });
+    return rowEntries;
+  }
+
   /// Compares two cells for sorting.
   ///
   /// Standard spreadsheet order:
@@ -142,6 +154,10 @@ class SortEngine {
     if (valA is BooleanCellValue && valB is BooleanCellValue) {
       if (valA.value == valB.value) return 0;
       return valA.value ? 1 : -1;
+    }
+
+    if (valA is DateTimeCellValue && valB is DateTimeCellValue) {
+      return valA.dateTime.compareTo(valB.dateTime);
     }
 
     // Default to string compare on formatted/display text

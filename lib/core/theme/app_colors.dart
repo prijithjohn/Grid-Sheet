@@ -61,4 +61,27 @@ class AppColors {
   static const Color darkGridline = Color(0xFF3C4A42);
   static const Color darkTextPrimary = Color(0xFFE0E3DF);
   static const Color darkTextSecondary = Color(0xFFBBCAAF);
+
+  // ---------------------------------------------------------------------------
+  // Excel Dark Mode Theme (Reference Sample.zip)
+  // ---------------------------------------------------------------------------
+  static const Color excelGreen = Color(0xFF107C41);
+  static const Color excelGreenHover = Color(0xFF0E6B38);
+  static const Color excelDarkBg = Color(0xFF1F1F1F);
+  static const Color excelDarkerBg = Color(0xFF181818);
+  static const Color excelRibbonBg = Color(0xFF262626);
+  static const Color excelPanelBg = Color(0xFF2B2B2B);
+  static const Color excelControlBg = Color(0xFF2F2F2F);
+  static const Color excelControlHover = Color(0xFF3A3A3A);
+  static const Color excelBorder = Color(0xFF383838);
+  static const Color excelLightBorder = Color(0xFF484848);
+  static const Color excelTextWhite = Color(0xFFFFFFFF);
+  static const Color excelTextSecondary = Color(0xFFAAAAAA);
+  static const Color excelTextMuted = Color(0xFF777777);
+  static const Color excelHeaderBg = Color(0xFF282828);
+  static const Color excelHeaderHighlight = Color(0xFF3B3B3B);
+  static const Color excelGridBg = Color(0xFFFFFFFF);
+  static const Color excelGridline = Color(0xFFE1E1E1);
+  static const Color excelSelectionFill = Color(0x26107C41);
+  static const Color excelSelectionBorder = Color(0xFF107C41);
 }

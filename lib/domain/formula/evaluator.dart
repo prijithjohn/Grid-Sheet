@@ -51,6 +51,26 @@ class FormulaEvaluator implements FormulaVisitor<CellValue> {
   }
 
   @override
+  CellValue visitNameReference(NameReferenceNode node) {
+    final context = _context;
+    if (context == null) return const EmptyCellValue();
+    final workbook = context.workbook;
+    final definedName = workbook?.getDefinedName(
+      node.name,
+      scopeSheetId: context.activeWorksheet.id,
+    );
+    if (definedName == null) return const ErrorCellValue(CellError.name);
+    final targetSheet = definedName.targetSheetId == null
+        ? context.activeWorksheet
+        : workbook?.getSheetById(definedName.targetSheetId!);
+    if (targetSheet == null) return const ErrorCellValue(CellError.ref);
+    return context.getCellValue(
+      definedName.range.start,
+      sheetName: targetSheet.name,
+    );
+  }
+
+  @override
   CellValue visitUnaryOp(UnaryOpNode node) {
     final operandVal = node.operand.accept(this);
     if (operandVal is ErrorCellValue) return operandVal;

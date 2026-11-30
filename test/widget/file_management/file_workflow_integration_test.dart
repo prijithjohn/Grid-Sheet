@@ -39,6 +39,7 @@ class MockFilePersistenceService extends FilePersistenceService {
     String? suggestedName,
     String? initialDirectory,
     Uint8List? bytes,
+    List<String>? allowedExtensions,
   }) async {
     return mockSaveLocation;
   }
@@ -241,6 +242,96 @@ void main() {
         // Should have created a fresh new workbook
         expect(find.byKey(const Key('unsaved_changes_dialog')), findsNothing);
         expect(state.isDirty, isFalse);
+        expect(state.filePath, isNull);
+      },
+    );
+
+    testWidgets(
+      'Clicking File -> Save As in Backstage opens save picker and updates title bar upon success',
+      (tester) async {
+        final state = WorkbookState();
+        final controller = FileWorkflowController(
+          state: state,
+          persistenceService: mockPersistence,
+          recoveryService: recoveryService,
+          recentFilesService: recentFilesService,
+          enableAutoSave: false,
+        );
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: WorkbookScreen(state: state, fileController: controller),
+          ),
+        );
+
+        // Mutate to mark dirty
+        state.editActiveCell('Financial Projections');
+        await tester.pump();
+        expect(state.isDirty, isTrue);
+
+        // Open File menu (Backstage)
+        await tester.tap(find.text('File'));
+        await tester.pumpAndSettle();
+
+        // Configure mock save location
+        final targetPath = p.join(tempDir.path, 'MyCorporateBudget.xlsx');
+        mockPersistence.mockSaveLocation = targetPath;
+
+        // Tap Save As
+        await tester.tap(find.byKey(const Key('ribbon_file_save_as_button')));
+        await tester.pumpAndSettle();
+
+        // Save As dialog is shown
+        expect(find.byKey(const Key('save_as_dialog')), findsOneWidget);
+
+        // Tap Save in Save As dialog
+        await tester.tap(find.byKey(const Key('save_as_save_button')));
+        await tester.pumpAndSettle();
+
+        // Save succeeded: dirty state cleared, title bar updated
+        expect(state.isDirty, isFalse);
+        expect(state.filePath, targetPath);
+        expect(state.workbook.title, 'MyCorporateBudget.xlsx');
+        expect(mockPersistence.savedPath, targetPath);
+      },
+    );
+
+    testWidgets(
+      'Canceling Save As in Backstage leaves dirty state and workbook unmodified',
+      (tester) async {
+        final state = WorkbookState();
+        final controller = FileWorkflowController(
+          state: state,
+          persistenceService: mockPersistence,
+          recoveryService: recoveryService,
+          recentFilesService: recentFilesService,
+          enableAutoSave: false,
+        );
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: WorkbookScreen(state: state, fileController: controller),
+          ),
+        );
+
+        state.editActiveCell('Unsaved Draft Data');
+        await tester.pump();
+        expect(state.isDirty, isTrue);
+
+        // Open File menu (Backstage)
+        await tester.tap(find.text('File'));
+        await tester.pumpAndSettle();
+
+        // Tap Save As and cancel via dialog
+        await tester.tap(find.byKey(const Key('ribbon_file_save_as_button')));
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('save_as_dialog')), findsOneWidget);
+        await tester.tap(find.byKey(const Key('save_as_cancel_button')));
+        await tester.pumpAndSettle();
+
+        // Still dirty and unmodified
+        expect(state.isDirty, isTrue);
         expect(state.filePath, isNull);
       },
     );

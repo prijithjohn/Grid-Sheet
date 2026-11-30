@@ -39,7 +39,11 @@ class DependencyGraph {
   /// Registers or updates a formula at [coordinate] with its parsed [ast].
   ///
   /// Cleans up any prior dependencies to prevent stale edges.
-  void setFormula(CellCoordinate coordinate, FormulaNode ast) {
+  void setFormula(
+    CellCoordinate coordinate,
+    FormulaNode ast, {
+    Iterable<CellCoordinate> additionalPrecedents = const [],
+  }) {
     // 1. Remove previous precedents
     final oldPrecedents = _precedents.remove(coordinate);
     if (oldPrecedents != null) {
@@ -60,7 +64,7 @@ class DependencyGraph {
     final ranges = <CellRange>[];
     ast.collectReferences(coordinates: coords, ranges: ranges);
 
-    final newPrecedents = coords.toSet();
+    final newPrecedents = coords.toSet()..addAll(additionalPrecedents);
     _precedents[coordinate] = newPrecedents;
 
     // 4. Update dependents mapping

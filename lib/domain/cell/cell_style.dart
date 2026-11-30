@@ -172,6 +172,9 @@ class CellStyle {
   final CellBorders borders;
   final CellNumberFormat numberFormat;
 
+  /// Whether cell editing is locked when the worksheet is protected (defaults to true matching Excel).
+  final bool isLocked;
+
   const CellStyle({
     this.fontFamily = 'JetBrains Mono',
     this.fontSize = 11.0,
@@ -186,6 +189,7 @@ class CellStyle {
     this.isWrapped = false,
     this.borders = CellBorders.none,
     this.numberFormat = CellNumberFormat.general,
+    this.isLocked = true,
   });
 
   static const defaultStyle = CellStyle();
@@ -205,6 +209,7 @@ class CellStyle {
     bool? isWrapped,
     CellBorders? borders,
     CellNumberFormat? numberFormat,
+    bool? isLocked,
   }) {
     return CellStyle(
       fontFamily: fontFamily ?? this.fontFamily,
@@ -220,6 +225,7 @@ class CellStyle {
       isWrapped: isWrapped ?? this.isWrapped,
       borders: borders ?? this.borders,
       numberFormat: numberFormat ?? this.numberFormat,
+      isLocked: isLocked ?? this.isLocked,
     );
   }
 
@@ -240,7 +246,8 @@ class CellStyle {
           verticalAlignment == other.verticalAlignment &&
           isWrapped == other.isWrapped &&
           borders == other.borders &&
-          numberFormat == other.numberFormat;
+          numberFormat == other.numberFormat &&
+          isLocked == other.isLocked;
 
   @override
   int get hashCode => Object.hash(
@@ -257,5 +264,6 @@ class CellStyle {
     isWrapped,
     borders,
     numberFormat,
+    isLocked,
   );
 }

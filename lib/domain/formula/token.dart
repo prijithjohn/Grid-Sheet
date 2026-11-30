@@ -4,6 +4,7 @@ enum TokenType {
   number,
   string,
   boolean,
+  errorLiteral,
 
   // References
   cellReference,

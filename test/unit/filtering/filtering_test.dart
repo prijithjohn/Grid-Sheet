@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:grid_sheet/app/state/workbook_state.dart';
+import 'package:grid_sheet/data/serialization/workbook_serializer.dart';
 import 'package:grid_sheet/domain/domain.dart';
 
 void main() {
@@ -147,6 +148,58 @@ void main() {
       expect(sheet.isRowHidden(2), isFalse);
       expect(sheet.isRowHidden(3), isFalse);
       expect(sheet.isRowHidden(4), isFalse);
+    });
+
+    test('selected values can combine with other column criteria', () {
+      final filter = WorksheetFilter(
+        range: CellRange(
+          const CellCoordinate(0, 0),
+          const CellCoordinate(4, 1),
+        ),
+      );
+      filter.setColumnFilter(
+        0,
+        const ColumnFilterCriteria(
+          selectedValues: {'Electronics'},
+          textContains: 'Elect',
+        ),
+      );
+      filter.apply(sheet);
+
+      expect(sheet.isRowHidden(0), isFalse);
+      expect(sheet.isRowHidden(1), isFalse);
+      expect(sheet.isRowHidden(2), isTrue);
+      expect(sheet.isRowHidden(3), isFalse);
+      expect(sheet.isRowHidden(4), isTrue);
+    });
+
+    test('filter criteria survive workbook serialization and reload', () {
+      final filter =
+          WorksheetFilter(
+            range: CellRange(
+              const CellCoordinate(0, 0),
+              const CellCoordinate(4, 1),
+            ),
+          )..setColumnFilter(
+            0,
+            const ColumnFilterCriteria(
+              selectedValues: {'Clothing'},
+              textEquals: 'Clothing',
+            ),
+          );
+      sheet.filter = filter;
+      filter.apply(sheet);
+
+      final restored = const WorkbookSerializer().decode(
+        const WorkbookSerializer().encode(workbook),
+      );
+      final restoredSheet = restored.sheets[0];
+      final restoredFilter = restoredSheet.filter as WorksheetFilter;
+
+      expect(restoredFilter.range, filter.range);
+      expect(restoredFilter.columnFilters[0]?.selectedValues, {'Clothing'});
+      expect(restoredSheet.isRowHidden(1), isTrue);
+      expect(restoredSheet.isRowHidden(2), isFalse);
     });
 
     test('WorkbookState toggleFilter and applyColumnFilter workflow', () {

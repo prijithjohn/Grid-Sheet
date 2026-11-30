@@ -9,6 +9,8 @@ class FindReplaceOptions {
     this.matchEntireCell = false,
     this.searchWorkbook = false,
     this.searchFormulas = false,
+    this.useWildcards = false,
+    this.useRegex = false,
   });
 
   /// The text string to search for.
@@ -29,6 +31,12 @@ class FindReplaceOptions {
   /// If `true`, searches the raw formula/input text; otherwise searches displayed text.
   final bool searchFormulas;
 
+  /// If `true`, interprets `*` and `?` as wildcard characters.
+  final bool useWildcards;
+
+  /// If `true`, interprets [query] as a regular expression.
+  final bool useRegex;
+
   FindReplaceOptions copyWith({
     String? query,
     String? replacement,
@@ -36,6 +44,8 @@ class FindReplaceOptions {
     bool? matchEntireCell,
     bool? searchWorkbook,
     bool? searchFormulas,
+    bool? useWildcards,
+    bool? useRegex,
   }) {
     return FindReplaceOptions(
       query: query ?? this.query,
@@ -44,6 +54,8 @@ class FindReplaceOptions {
       matchEntireCell: matchEntireCell ?? this.matchEntireCell,
       searchWorkbook: searchWorkbook ?? this.searchWorkbook,
       searchFormulas: searchFormulas ?? this.searchFormulas,
+      useWildcards: useWildcards ?? this.useWildcards,
+      useRegex: useRegex ?? this.useRegex,
     );
   }
 }

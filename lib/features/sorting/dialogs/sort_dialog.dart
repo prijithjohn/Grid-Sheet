@@ -31,8 +31,7 @@ class SortDialog extends StatefulWidget {
 
 class _SortDialogState extends State<SortDialog> {
   late CellRange _range;
-  late int _selectedColumn;
-  bool _ascending = true;
+  late List<_SortLevelDraft> _levels;
   bool _hasHeader = false;
 
   @override
@@ -51,18 +50,26 @@ class _SortDialogState extends State<SortDialog> {
       }
     }
 
-    _selectedColumn = widget.state.selection.primaryCell.col.clamp(
-      _range.leftCol,
-      _range.rightCol,
-    );
+    _levels = [
+      _SortLevelDraft(
+        column: widget.state.selection.primaryCell.col.clamp(
+          _range.leftCol,
+          _range.rightCol,
+        ),
+      ),
+    ];
   }
 
   void _onSort() {
     final options = SortOptions(
       range: _range,
-      sortColumn: _selectedColumn,
-      ascending: _ascending,
+      sortColumn: _levels.first.column,
+      ascending: _levels.first.ascending,
       hasHeader: _hasHeader,
+      additionalLevels: [
+        for (final level in _levels.skip(1))
+          SortLevel(column: level.column, ascending: level.ascending),
+      ],
     );
 
     final cmd = SortRangeCommand(
@@ -177,128 +184,22 @@ class _SortDialogState extends State<SortDialog> {
                   ),
                   const SizedBox(height: 12),
 
-                  // Sort by column dropdown
-                  Row(
-                    children: [
-                      const SizedBox(
-                        width: 80,
-                        child: Text(
-                          'Sort by:',
-                          style: TextStyle(
-                            fontFamily: AppTypography.uiFontFamily,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ),
-                      Expanded(
-                        child: SizedBox(
-                          height: 32,
-                          child: DropdownButtonFormField<int>(
-                            initialValue: _selectedColumn,
-                            isExpanded: true,
-                            isDense: true,
-                            decoration: InputDecoration(
-                              contentPadding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 6,
-                              ),
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(4),
-                              ),
-                            ),
-                            items: columns.map((c) {
-                              final colLetter = CellCoordinate.columnToLetters(
-                                c,
-                              );
-                              String label = 'Column $colLetter';
-                              if (_hasHeader) {
-                                final headerCell = widget.state.activeWorksheet
-                                    .getCell(CellCoordinate(_range.topRow, c));
-                                if (headerCell != null &&
-                                    headerCell.displayValue.isNotEmpty) {
-                                  label =
-                                      '$colLetter (${headerCell.displayValue})';
-                                }
-                              }
-                              return DropdownMenuItem<int>(
-                                value: c,
-                                child: Text(
-                                  label,
-                                  style: const TextStyle(
-                                    fontFamily: AppTypography.uiFontFamily,
-                                    fontSize: 12,
-                                  ),
-                                ),
-                              );
-                            }).toList(),
-                            onChanged: (v) {
-                              if (v != null) {
-                                setState(() => _selectedColumn = v);
-                              }
-                            },
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-
-                  // Order dropdown
-                  Row(
-                    children: [
-                      const SizedBox(
-                        width: 80,
-                        child: Text(
-                          'Order:',
-                          style: TextStyle(
-                            fontFamily: AppTypography.uiFontFamily,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ),
-                      Expanded(
-                        child: SizedBox(
-                          height: 32,
-                          child: DropdownButtonFormField<bool>(
-                            initialValue: _ascending,
-                            isExpanded: true,
-                            isDense: true,
-                            decoration: InputDecoration(
-                              contentPadding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 6,
-                              ),
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(4),
-                              ),
-                            ),
-                            items: const [
-                              DropdownMenuItem<bool>(
-                                value: true,
-                                child: Text(
-                                  'Ascending (A to Z)',
-                                  style: TextStyle(fontSize: 12),
-                                ),
-                              ),
-                              DropdownMenuItem<bool>(
-                                value: false,
-                                child: Text(
-                                  'Descending (Z to A)',
-                                  style: TextStyle(fontSize: 12),
-                                ),
-                              ),
-                            ],
-                            onChanged: (v) {
-                              if (v != null) {
-                                setState(() => _ascending = v);
-                              }
-                            },
-                          ),
-                        ),
-                      ),
-                    ],
+                  for (var index = 0; index < _levels.length; index++) ...[
+                    _buildSortLevel(index, columns),
+                    const SizedBox(height: 8),
+                  ],
+                  TextButton.icon(
+                    key: const Key('add_sort_level'),
+                    onPressed: () => setState(() {
+                      final usedColumns = _levels.map((level) => level.column);
+                      final nextColumn = columns.firstWhere(
+                        (column) => !usedColumns.contains(column),
+                        orElse: () => columns.first,
+                      );
+                      _levels.add(_SortLevelDraft(column: nextColumn));
+                    }),
+                    icon: const Icon(Icons.add, size: 16),
+                    label: const Text('Add Level'),
                   ),
                 ],
               ),
@@ -333,4 +234,138 @@ class _SortDialogState extends State<SortDialog> {
       ),
     );
   }
+
+  Widget _buildSortLevel(int index, List<int> columns) {
+    final level = _levels[index];
+    final sortLabels = <int, String>{
+      for (final column in columns) column: _columnLabel(column),
+    };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            SizedBox(
+              width: 80,
+              child: Text(
+                index == 0 ? 'Sort by:' : 'Then by:',
+                style: const TextStyle(
+                  fontFamily: AppTypography.uiFontFamily,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
+            Expanded(
+              child: SizedBox(
+                height: 32,
+                child: DropdownButtonFormField<int>(
+                  key: ValueKey('sort_column_$index'),
+                  initialValue: level.column,
+                  isExpanded: true,
+                  isDense: true,
+                  decoration: InputDecoration(
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                  ),
+                  items: columns
+                      .map(
+                        (column) => DropdownMenuItem<int>(
+                          value: column,
+                          child: Text(
+                            sortLabels[column]!,
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                        ),
+                      )
+                      .toList(),
+                  onChanged: (column) {
+                    if (column != null) {
+                      setState(() => level.column = column);
+                    }
+                  },
+                ),
+              ),
+            ),
+            if (_levels.length > 1)
+              IconButton(
+                key: Key('remove_sort_level_$index'),
+                tooltip: 'Remove sort level',
+                visualDensity: VisualDensity.compact,
+                onPressed: () => setState(() => _levels.removeAt(index)),
+                icon: const Icon(Icons.remove_circle_outline, size: 18),
+              ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        Row(
+          children: [
+            const SizedBox(
+              width: 80,
+              child: Text('Order:', style: TextStyle(fontSize: 12)),
+            ),
+            Expanded(
+              child: SizedBox(
+                height: 32,
+                child: DropdownButtonFormField<bool>(
+                  key: ValueKey('sort_order_$index'),
+                  initialValue: level.ascending,
+                  isExpanded: true,
+                  isDense: true,
+                  decoration: InputDecoration(
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                  ),
+                  items: const [
+                    DropdownMenuItem(
+                      value: true,
+                      child: Text('Ascending (A to Z)'),
+                    ),
+                    DropdownMenuItem(
+                      value: false,
+                      child: Text('Descending (Z to A)'),
+                    ),
+                  ],
+                  onChanged: (ascending) {
+                    if (ascending != null) {
+                      setState(() => level.ascending = ascending);
+                    }
+                  },
+                ),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  String _columnLabel(int column) {
+    final colLetter = CellCoordinate.columnToLetters(column);
+    final header = _hasHeader
+        ? widget.state.activeWorksheet.getCell(
+            CellCoordinate(_range.topRow, column),
+          )
+        : null;
+    return header != null && header.displayValue.isNotEmpty
+        ? '$colLetter (${header.displayValue})'
+        : 'Column $colLetter';
+  }
+}
+
+class _SortLevelDraft {
+  _SortLevelDraft({required this.column});
+
+  int column;
+  bool ascending = true;
 }

@@ -199,6 +199,11 @@ class FormulaParser {
       return BooleanLiteralNode(val);
     }
 
+    if (_match(TokenType.errorLiteral)) {
+      final error = _previous.literalValue as CellError? ?? CellError.value;
+      return ErrorNode(error, _previous.lexeme);
+    }
+
     if (_match(TokenType.cellReference)) {
       return _parseCellReference(_previous.lexeme);
     }
@@ -215,8 +220,7 @@ class FormulaParser {
       if (name == 'TRUE') return const BooleanLiteralNode(true);
       if (name == 'FALSE') return const BooleanLiteralNode(false);
 
-      // Unrecognized identifier not followed by parentheses
-      return ErrorNode(CellError.name, 'Unrecognized function or name: $name');
+      return NameReferenceNode(name);
     }
 
     if (_match(TokenType.openParen)) {

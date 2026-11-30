@@ -1,3 +1,4 @@
+import '../cell/cell_value.dart' show CellError;
 import 'token.dart';
 
 /// Lexer that tokenizes formula strings into a sequence of [FormulaToken]s.
@@ -88,6 +89,9 @@ class FormulaLexer {
         case '\'':
           // Single-quoted sheet name, e.g. 'Sheet 1'!A1
           _singleQuotedSheetReference(startPos);
+          break;
+        case '#':
+          _errorLiteral(startPos);
           break;
         default:
           if (_isDigit(c) || (c == '.' && _isDigit(_peek))) {
@@ -248,9 +252,67 @@ class FormulaLexer {
     );
   }
 
+  void _errorLiteral(int startPos) {
+    while (!_isAtEnd) {
+      final c = _peek;
+      if (_isAlpha(c) ||
+          _isDigit(c) ||
+          c == '/' ||
+          c == '0' ||
+          c == '?' ||
+          c == '!') {
+        _advance();
+        if (c == '!' || c == '?') break;
+      } else {
+        break;
+      }
+    }
+    final lexeme = source.substring(startPos, _current).toUpperCase();
+    final CellError error;
+    switch (lexeme) {
+      case '#REF!':
+        error = CellError.ref;
+        break;
+      case '#N/A':
+      case '#N/A!':
+        error = CellError.na;
+        break;
+      case '#DIV/0!':
+        error = CellError.divZero;
+        break;
+      case '#VALUE!':
+        error = CellError.value;
+        break;
+      case '#NAME?':
+        error = CellError.name;
+        break;
+      case '#NUM!':
+        error = CellError.num;
+        break;
+      case '#NULL!':
+        error = CellError.nullError;
+        break;
+      case '#CIRCULAR!':
+        error = CellError.circular;
+        break;
+      default:
+        _addToken(
+          TokenType.error,
+          lexeme,
+          startPos,
+          literalValue: 'Invalid error token: $lexeme',
+        );
+        return;
+    }
+    _addToken(TokenType.errorLiteral, lexeme, startPos, literalValue: error);
+  }
+
   void _identifierOrReference(int startPos) {
     while (!_isAtEnd &&
-        (_isAlphaNumeric(_peek) || _peek == r'$' || _peek == '_')) {
+        (_isAlphaNumeric(_peek) ||
+            _peek == r'$' ||
+            _peek == '_' ||
+            _peek == '.')) {
       _advance();
     }
 

@@ -46,6 +46,9 @@ class _FindReplaceDialogState extends State<FindReplaceDialog> {
   bool _matchEntireCell = false;
   bool _searchWorkbook = false;
   bool _searchFormulas = false;
+  bool _useWildcards = false;
+  bool _useRegex = false;
+  bool _showFindAllResults = false;
 
   final FindReplaceEngine _engine = const FindReplaceEngine();
   List<FindReplaceMatch> _matches = [];
@@ -63,6 +66,7 @@ class _FindReplaceDialogState extends State<FindReplaceDialog> {
 
   @override
   void dispose() {
+    widget.state.clearFindMatches();
     _findController.dispose();
     _replaceController.dispose();
     _findFocusNode.dispose();
@@ -77,6 +81,8 @@ class _FindReplaceDialogState extends State<FindReplaceDialog> {
       matchEntireCell: _matchEntireCell,
       searchWorkbook: _searchWorkbook,
       searchFormulas: _searchFormulas,
+      useWildcards: _useWildcards,
+      useRegex: _useRegex,
     );
   }
 
@@ -87,6 +93,15 @@ class _FindReplaceDialogState extends State<FindReplaceDialog> {
         _matches = [];
         _currentMatchIndex = -1;
         _statusMessage = 'Enter search text.';
+      });
+      return;
+    }
+
+    if (options.useRegex && FindReplaceEngine.buildPattern(options) == null) {
+      setState(() {
+        _matches = [];
+        _currentMatchIndex = -1;
+        _statusMessage = 'Invalid regular expression.';
       });
       return;
     }
@@ -105,6 +120,56 @@ class _FindReplaceDialogState extends State<FindReplaceDialog> {
       } else {
         _currentMatchIndex = 0;
         _statusMessage = 'Match 1 of ${results.length}';
+        widget.state.setFindMatches(
+          results.map((m) => m.coordinate).toList(),
+          currentIndex: 0,
+        );
+        _navigateToMatch(results[0]);
+      }
+    });
+  }
+
+  void _findAll() {
+    final options = _buildOptions();
+    if (options.query.isEmpty) {
+      setState(() {
+        _matches = [];
+        _currentMatchIndex = -1;
+        _showFindAllResults = false;
+        _statusMessage = 'Enter search text.';
+      });
+      return;
+    }
+
+    if (options.useRegex && FindReplaceEngine.buildPattern(options) == null) {
+      setState(() {
+        _matches = [];
+        _currentMatchIndex = -1;
+        _showFindAllResults = false;
+        _statusMessage = 'Invalid regular expression.';
+      });
+      return;
+    }
+
+    final results = _engine.findAll(
+      workbook: widget.state.workbook,
+      activeSheetIndex: widget.state.activeSheetIndex,
+      options: options,
+    );
+
+    setState(() {
+      _matches = results;
+      _showFindAllResults = true;
+      if (results.isEmpty) {
+        _currentMatchIndex = -1;
+        _statusMessage = 'No matches found.';
+      } else {
+        _currentMatchIndex = 0;
+        _statusMessage = '${results.length} cell(s) found.';
+        widget.state.setFindMatches(
+          results.map((m) => m.coordinate).toList(),
+          currentIndex: 0,
+        );
         _navigateToMatch(results[0]);
       }
     });
@@ -118,6 +183,7 @@ class _FindReplaceDialogState extends State<FindReplaceDialog> {
     setState(() {
       _currentMatchIndex = (_currentMatchIndex + 1) % _matches.length;
       _statusMessage = 'Match ${_currentMatchIndex + 1} of ${_matches.length}';
+      widget.state.selectFindMatchIndex(_currentMatchIndex);
       _navigateToMatch(_matches[_currentMatchIndex]);
     });
   }
@@ -131,6 +197,7 @@ class _FindReplaceDialogState extends State<FindReplaceDialog> {
       _currentMatchIndex =
           (_currentMatchIndex - 1 + _matches.length) % _matches.length;
       _statusMessage = 'Match ${_currentMatchIndex + 1} of ${_matches.length}';
+      widget.state.selectFindMatchIndex(_currentMatchIndex);
       _navigateToMatch(_matches[_currentMatchIndex]);
     });
   }
@@ -295,6 +362,30 @@ class _FindReplaceDialogState extends State<FindReplaceDialog> {
                       ),
                     ],
                   ),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _checkbox(
+                          'Wildcards (*, ?)',
+                          _useWildcards,
+                          (v) => setState(() {
+                            _useWildcards = v ?? false;
+                            if (_useWildcards) _useRegex = false;
+                          }),
+                        ),
+                      ),
+                      Expanded(
+                        child: _checkbox(
+                          'Regular expression',
+                          _useRegex,
+                          (v) => setState(() {
+                            _useRegex = v ?? false;
+                            if (_useRegex) _useWildcards = false;
+                          }),
+                        ),
+                      ),
+                    ],
+                  ),
                   if (_statusMessage.isNotEmpty) ...[
                     const SizedBox(height: 8),
                     Text(
@@ -315,6 +406,9 @@ class _FindReplaceDialogState extends State<FindReplaceDialog> {
 
             // Action Buttons Footer
             _buildActionButtons(),
+
+            // Find All Results Table
+            _buildFindAllResultsTable(),
           ],
         ),
       ),
@@ -486,6 +580,15 @@ class _FindReplaceDialogState extends State<FindReplaceDialog> {
             ),
           ],
           OutlinedButton(
+            key: const Key('find_all_button'),
+            onPressed: _findAll,
+            style: OutlinedButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              textStyle: const TextStyle(fontSize: 11),
+            ),
+            child: const Text('Find All'),
+          ),
+          OutlinedButton(
             onPressed: _findPrevious,
             style: OutlinedButton.styleFrom(
               visualDensity: VisualDensity.compact,
@@ -513,6 +616,153 @@ class _FindReplaceDialogState extends State<FindReplaceDialog> {
               textStyle: const TextStyle(fontSize: 11),
             ),
             child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFindAllResultsTable() {
+    if (!_showFindAllResults || _matches.isEmpty) {
+      return const SizedBox.shrink();
+    }
+
+    return Container(
+      constraints: const BoxConstraints(maxHeight: 180),
+      decoration: const BoxDecoration(
+        color: AppColors.recessedChrome,
+        border: Border(top: BorderSide(color: AppColors.neutralBorder)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            color: AppColors.neutralBorder.withValues(alpha: 0.3),
+            child: const Row(
+              children: [
+                SizedBox(
+                  width: 90,
+                  child: Text(
+                    'Sheet',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                ),
+                SizedBox(
+                  width: 60,
+                  child: Text(
+                    'Cell',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: Text(
+                    'Value',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                ),
+                SizedBox(
+                  width: 60,
+                  child: Text(
+                    'Type',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: ListView.builder(
+              itemCount: _matches.length,
+              itemBuilder: (context, index) {
+                final match = _matches[index];
+                final isSelected = index == _currentMatchIndex;
+
+                return InkWell(
+                  key: Key('find_all_row_$index'),
+                  onTap: () {
+                    setState(() {
+                      _currentMatchIndex = index;
+                      _statusMessage =
+                          'Match ${index + 1} of ${_matches.length}';
+                    });
+                    widget.state.selectFindMatchIndex(index);
+                    _navigateToMatch(match);
+                  },
+                  child: Container(
+                    color: isSelected
+                        ? AppColors.primary.withValues(alpha: 0.15)
+                        : Colors.transparent,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 5,
+                    ),
+                    child: Row(
+                      children: [
+                        SizedBox(
+                          width: 90,
+                          child: Text(
+                            match.worksheetName,
+                            style: const TextStyle(
+                              fontSize: 11,
+                              color: AppColors.textPrimary,
+                            ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        SizedBox(
+                          width: 60,
+                          child: Text(
+                            match.coordinate.a1,
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.primary,
+                            ),
+                          ),
+                        ),
+                        Expanded(
+                          child: Text(
+                            match.matchedText,
+                            style: const TextStyle(
+                              fontSize: 11,
+                              color: AppColors.textPrimary,
+                            ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        SizedBox(
+                          width: 60,
+                          child: Text(
+                            match.isFormula ? 'Formula' : 'Value',
+                            style: const TextStyle(
+                              fontSize: 10,
+                              color: AppColors.textSecondary,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
           ),
         ],
       ),

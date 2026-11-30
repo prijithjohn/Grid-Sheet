@@ -1,4 +1,4 @@
-import 'dart:io';
+import 'dart:io' show File;
 
 import 'package:flutter/material.dart';
 
@@ -10,9 +10,10 @@ import '../../../data/import_export/csv_service.dart';
 
 /// Result returned when the user confirms the CSV import dialog.
 class CsvImportDialogResult {
-  const CsvImportDialogResult({required this.file, required this.options});
+  const CsvImportDialogResult({this.file, this.source, required this.options});
 
-  final File file;
+  final File? file;
+  final CsvSourceData? source;
   final CsvImportOptions options;
 }
 
@@ -23,12 +24,14 @@ class CsvImportDialogResult {
 class CsvImportDialog extends StatefulWidget {
   const CsvImportDialog({
     super.key,
-    required this.file,
+    this.file,
+    this.source,
     required this.initialPreviewRows,
     required this.suggestedDelimiter,
   });
 
-  final File file;
+  final File? file;
+  final CsvSourceData? source;
   final List<List<String>> initialPreviewRows;
   final CsvDelimiter suggestedDelimiter;
 
@@ -37,7 +40,8 @@ class CsvImportDialog extends StatefulWidget {
   /// Returns [CsvImportDialogResult] on confirm, or `null` if cancelled.
   static Future<CsvImportDialogResult?> show(
     BuildContext context, {
-    required File file,
+    File? file,
+    CsvSourceData? source,
     required List<List<String>> initialPreviewRows,
     required CsvDelimiter suggestedDelimiter,
   }) {
@@ -46,6 +50,7 @@ class CsvImportDialog extends StatefulWidget {
       barrierDismissible: false,
       builder: (_) => CsvImportDialog(
         file: file,
+        source: source,
         initialPreviewRows: initialPreviewRows,
         suggestedDelimiter: suggestedDelimiter,
       ),
@@ -76,11 +81,16 @@ class _CsvImportDialogState extends State<CsvImportDialog> {
     setState(() => _reloading = true);
     try {
       const engine = CsvEngine();
-      final rows = await engine.parseFile(
-        widget.file,
-        delimiter: _delimiter,
-        encoding: _encoding,
-      );
+      final bytes = widget.source?.bytes;
+      final rows = bytes != null
+          ? engine.parseBytes(bytes, delimiter: _delimiter, encoding: _encoding)
+          : (widget.file != null
+                ? await engine.parseFile(
+                    widget.file!,
+                    delimiter: _delimiter,
+                    encoding: _encoding,
+                  )
+                : <List<String>>[]);
       setState(() {
         _previewRows = rows.take(20).toList();
         _reloading = false;
@@ -125,7 +135,11 @@ class _CsvImportDialogState extends State<CsvImportDialog> {
   }
 
   Widget _buildHeader() {
-    final fileName = widget.file.path.replaceAll('\\', '/').split('/').last;
+    final fileName =
+        widget.source?.name ??
+        (widget.file != null
+            ? widget.file!.path.replaceAll('\\', '/').split('/').last
+            : 'CSV File');
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
       child: Row(
@@ -391,6 +405,7 @@ class _CsvImportDialogState extends State<CsvImportDialog> {
               Navigator.of(context).pop(
                 CsvImportDialogResult(
                   file: widget.file,
+                  source: widget.source,
                   options: CsvImportOptions(
                     delimiter: _delimiter,
                     encoding: _encoding,
@@ -472,12 +487,21 @@ class CsvImportWorkflow {
 
     final result = await CsvImportDialog.show(
       context,
-      file: picked.file,
+      source: picked.source,
       initialPreviewRows: picked.preview,
       suggestedDelimiter: picked.suggested,
     );
     if (result == null) return CsvOperationResult.cancelled;
 
-    return _service.importFile(result.file, state, options: result.options);
+    if (result.source != null) {
+      return _service.importSource(
+        result.source!,
+        state,
+        options: result.options,
+      );
+    } else if (result.file != null) {
+      return _service.importFile(result.file!, state, options: result.options);
+    }
+    return CsvOperationResult.cancelled;
   }
 }

@@ -176,6 +176,75 @@ void main() {
       expect(sheet.getCell(const CellCoordinate(2, 0))?.rawInput, 'Zack');
     });
 
+    test('sorts by secondary column when primary values tie', () {
+      for (final (row, department, name) in [
+        (0, 'Sales', 'Zoe'),
+        (1, 'Sales', 'Amy'),
+        (2, 'Engineering', 'Mia'),
+        (3, 'Sales', 'Ben'),
+      ]) {
+        sheet.setCell(Cell.fromInput(CellCoordinate(row, 0), department));
+        sheet.setCell(Cell.fromInput(CellCoordinate(row, 1), name));
+      }
+
+      final command = SortRangeCommand(
+        worksheet: sheet,
+        options: SortOptions(
+          range: CellRange(
+            const CellCoordinate(0, 0),
+            const CellCoordinate(3, 1),
+          ),
+          sortColumn: 0,
+          additionalLevels: const [SortLevel(column: 1)],
+        ),
+        engine: state.formulaEngine,
+        workbook: workbook,
+      );
+      state.executeCommand(command);
+
+      expect(
+        sheet.getCell(const CellCoordinate(0, 0))?.rawInput,
+        'Engineering',
+      );
+      expect(sheet.getCell(const CellCoordinate(1, 1))?.rawInput, 'Amy');
+      expect(sheet.getCell(const CellCoordinate(2, 1))?.rawInput, 'Ben');
+      expect(sheet.getCell(const CellCoordinate(3, 1))?.rawInput, 'Zoe');
+    });
+
+    test('sorts date values chronologically', () {
+      sheet.setCell(
+        Cell(
+          coordinate: const CellCoordinate(0, 0),
+          rawInput: '2024-12-01',
+          computedValue: DateTimeCellValue(DateTime(2024, 12, 1)),
+        ),
+      );
+      sheet.setCell(
+        Cell(
+          coordinate: const CellCoordinate(1, 0),
+          rawInput: '2024-02-01',
+          computedValue: DateTimeCellValue(DateTime(2024, 2, 1)),
+        ),
+      );
+      state.executeCommand(
+        SortRangeCommand(
+          worksheet: sheet,
+          options: SortOptions(
+            range: CellRange(
+              const CellCoordinate(0, 0),
+              const CellCoordinate(1, 0),
+            ),
+            sortColumn: 0,
+          ),
+          engine: state.formulaEngine,
+          workbook: workbook,
+        ),
+      );
+
+      expect(sheet.getCell(const CellCoordinate(0, 0))?.rawInput, '2024-02-01');
+      expect(sheet.getCell(const CellCoordinate(1, 0))?.rawInput, '2024-12-01');
+    });
+
     test('does not touch cells outside chosen range', () {
       // Cell outside range
       sheet.setCell(

@@ -56,6 +56,7 @@ abstract class FormulaVisitor<T> {
   T visitBooleanLiteral(BooleanLiteralNode node);
   T visitCellReference(CellReferenceNode node);
   T visitRangeReference(RangeReferenceNode node);
+  T visitNameReference(NameReferenceNode node);
   T visitUnaryOp(UnaryOpNode node);
   T visitBinaryOp(BinaryOpNode node);
   T visitFunctionCall(FunctionCallNode node);
@@ -181,6 +182,24 @@ class RangeReferenceNode extends FormulaNode {
 
   @override
   String toString() => rawText;
+}
+
+class NameReferenceNode extends FormulaNode {
+  final String name;
+
+  const NameReferenceNode(this.name);
+
+  @override
+  T accept<T>(FormulaVisitor<T> visitor) => visitor.visitNameReference(this);
+
+  @override
+  void collectReferences({
+    required List<CellCoordinate> coordinates,
+    required List<CellRange> ranges,
+  }) {}
+
+  @override
+  String toString() => name;
 }
 
 /// Unary prefix operator node (e.g. `-A1`, `+5`).

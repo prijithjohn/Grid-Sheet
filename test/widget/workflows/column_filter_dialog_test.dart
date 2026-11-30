@@ -54,5 +54,45 @@ void main() {
       expect(sheet.isRowHidden(0), isFalse);
       expect(sheet.isRowHidden(2), isFalse);
     });
+
+    testWidgets('searches and filters by selected column values', (
+      tester,
+    ) async {
+      final workbook = Workbook.createDefault();
+      final sheet = workbook.sheets[0];
+      sheet.setCell(Cell.fromInput(const CellCoordinate(0, 0), 'Department'));
+      sheet.setCell(Cell.fromInput(const CellCoordinate(1, 0), 'Electronics'));
+      sheet.setCell(Cell.fromInput(const CellCoordinate(2, 0), 'Clothing'));
+      sheet.setCell(Cell.fromInput(const CellCoordinate(3, 0), 'Electronics'));
+      final state = WorkbookState(initialWorkbook: workbook);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => ElevatedButton(
+                onPressed: () =>
+                    ColumnFilterDialog.show(context, state: state, colIndex: 0),
+                child: const Text('Open Filter'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Open Filter'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('filter_value_search')),
+        'Elect',
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Electronics'));
+      await tester.tap(find.text('Apply'));
+      await tester.pumpAndSettle();
+
+      expect(sheet.isRowHidden(1), isTrue);
+      expect(sheet.isRowHidden(2), isFalse);
+      expect(sheet.isRowHidden(3), isTrue);
+    });
   });
 }

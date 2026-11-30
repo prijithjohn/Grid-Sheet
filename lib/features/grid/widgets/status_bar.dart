@@ -5,6 +5,7 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_dimensions.dart';
 import '../../../core/theme/app_typography.dart';
 import '../../../domain/domain.dart';
+import '../../data_tools/dialogs/column_profiling_dialog.dart';
 
 /// Desktop status bar displaying calculation state, selection aggregates, and zoom.
 class StatusBar extends StatefulWidget {
@@ -17,7 +18,30 @@ class StatusBar extends StatefulWidget {
 }
 
 class _StatusBarState extends State<StatusBar> {
-  double _zoomLevel = 1.0;
+  @override
+  void initState() {
+    super.initState();
+    widget.state.addListener(_onStateChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant StatusBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.state != widget.state) {
+      oldWidget.state.removeListener(_onStateChanged);
+      widget.state.addListener(_onStateChanged);
+    }
+  }
+
+  void _onStateChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    widget.state.removeListener(_onStateChanged);
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -75,18 +99,35 @@ class _StatusBarState extends State<StatusBar> {
           const SizedBox(width: 16),
 
           // Selection Aggregates
-          if (hasAggregates) ...[
-            if (numericCount > 0) ...[
-              _StatChip(label: 'Average', value: average.toStringAsFixed(2)),
-              const SizedBox(width: 8),
-            ],
-            _StatChip(label: 'Count', value: cellCount.toString()),
-            const SizedBox(width: 8),
-            if (numericCount > 0) ...[
-              _StatChip(label: 'Sum', value: numericSum.toStringAsFixed(2)),
-              const SizedBox(width: 8),
-            ],
-          ],
+          if (hasAggregates)
+            InkWell(
+              onTap: () => ColumnProfilingDialog.show(context, widget.state),
+              borderRadius: BorderRadius.circular(4),
+              child: Tooltip(
+                message: 'Click to open Data Profiling & Statistics',
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (numericCount > 0) ...[
+                      _StatChip(
+                        label: 'Average',
+                        value: average.toStringAsFixed(2),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                    _StatChip(label: 'Count', value: cellCount.toString()),
+                    const SizedBox(width: 8),
+                    if (numericCount > 0) ...[
+                      _StatChip(
+                        label: 'Sum',
+                        value: numericSum.toStringAsFixed(2),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                  ],
+                ),
+              ),
+            ),
 
           const Spacer(),
 
@@ -103,16 +144,16 @@ class _StatusBarState extends State<StatusBar> {
                 thumbColor: AppColors.primaryContainer,
               ),
               child: Slider(
-                value: _zoomLevel,
-                min: 0.5,
+                value: worksheet.zoomFactor,
+                min: Worksheet.minZoomFactor,
                 max: 2.0,
-                onChanged: (val) => setState(() => _zoomLevel = val),
+                onChanged: widget.state.setZoomFactor,
               ),
             ),
           ),
           const SizedBox(width: 4),
           Text(
-            '${(_zoomLevel * 100).toInt()}%',
+            '${(worksheet.zoomFactor * 100).round()}%',
             style: const TextStyle(
               fontFamily: AppTypography.uiFontFamily,
               fontSize: 10,

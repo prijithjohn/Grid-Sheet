@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
+
 import 'package:path/path.dart' as p;
 
 import '../../domain/domain.dart';
@@ -86,7 +88,7 @@ class WorkbookPersistence {
       await tmpFile.writeAsString(content, encoding: utf8, flush: true);
 
       final targetFile = File(filePath);
-      if (Platform.isWindows && await targetFile.exists()) {
+      if (!kIsWeb && Platform.isWindows && await targetFile.exists()) {
         await targetFile.delete();
       }
       await tmpFile.rename(filePath);

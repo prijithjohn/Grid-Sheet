@@ -1,5 +1,8 @@
 import '../cell/cell_range.dart';
 import '../worksheet/worksheet_model.dart';
+import 'defined_name.dart';
+
+enum CalculationMode { automatic, manual }
 
 /// Pure Dart aggregate root representing a multi-sheet spreadsheet workbook.
 ///
@@ -17,9 +20,11 @@ class Workbook {
 
   /// 0-indexed index of the currently active worksheet.
   int _activeSheetIndex = 0;
+  CalculationMode calculationMode;
 
   /// Named ranges defined in this workbook (e.g. `"TaxRates" -> "Sheet1!B2:B10"`).
   final Map<String, CellRange> _namedRanges = {};
+  final List<DefinedName> _definedNames = [];
 
   /// Creates a [Workbook].
   ///
@@ -27,7 +32,8 @@ class Workbook {
   /// default worksheet named `"Sheet1"`.
   Workbook({
     required this.id,
-    this.title = 'Untitled.gsheet',
+    this.title = 'Book1.xlsx',
+    this.calculationMode = CalculationMode.automatic,
     List<Worksheet>? initialSheets,
   }) {
     if (initialSheets != null && initialSheets.isNotEmpty) {
@@ -40,7 +46,7 @@ class Workbook {
   }
 
   /// Factory creating an untitled workbook with a default "Sheet1".
-  factory Workbook.createDefault({String title = 'Untitled.gsheet'}) {
+  factory Workbook.createDefault({String title = 'Book1.xlsx'}) {
     return Workbook(
       id: 'wb_${DateTime.now().microsecondsSinceEpoch}',
       title: title,
@@ -150,6 +156,10 @@ class Workbook {
       throw RangeError.range(index, 0, _sheets.length - 1, 'index');
     }
 
+    final removedSheet = _sheets[index];
+    _definedNames.removeWhere(
+      (definedName) => definedName.scopeSheetId == removedSheet.id,
+    );
     _sheets.removeAt(index);
 
     // Adjust active sheet index if needed
@@ -220,6 +230,97 @@ class Workbook {
 
   /// Retrieves a named range by name, or `null` if undefined.
   CellRange? getNamedRange(String name) => _namedRanges[name.trim()];
+
+  List<DefinedName> get definedNames => List.unmodifiable(_definedNames);
+
+  static String validateDefinedName(String rawName) {
+    final name = rawName.trim();
+    if (!RegExp(r'^[A-Za-z_][A-Za-z0-9_]*$').hasMatch(name) ||
+        RegExp(r'^[A-Za-z]{1,3}[1-9][0-9]*$').hasMatch(name) ||
+        RegExp(
+          r'^R[1-9][0-9]*C[1-9][0-9]*$',
+          caseSensitive: false,
+        ).hasMatch(name) ||
+        name.toUpperCase() == 'TRUE' ||
+        name.toUpperCase() == 'FALSE') {
+      throw ArgumentError.value(
+        rawName,
+        'name',
+        'Use a name that starts with a letter or underscore and is not a cell reference.',
+      );
+    }
+    return name;
+  }
+
+  void setDefinedName(DefinedName definedName, {bool replaceExisting = false}) {
+    final validatedName = validateDefinedName(definedName.name);
+    if (definedName.scopeSheetId != null &&
+        getSheetById(definedName.scopeSheetId!) == null) {
+      throw ArgumentError.value(
+        definedName.scopeSheetId,
+        'scopeSheetId',
+        'The name scope must reference a worksheet in this workbook.',
+      );
+    }
+    if (definedName.targetSheetId != null &&
+        getSheetById(definedName.targetSheetId!) == null) {
+      throw ArgumentError.value(
+        definedName.targetSheetId,
+        'targetSheetId',
+        'The reference must target a worksheet in this workbook.',
+      );
+    }
+    final index = _definedNames.indexWhere(
+      (existing) =>
+          existing.name.toLowerCase() == validatedName.toLowerCase() &&
+          existing.scopeSheetId == definedName.scopeSheetId,
+    );
+    if (index >= 0 && !replaceExisting) {
+      throw ArgumentError('A name with the same scope already exists.');
+    }
+
+    final normalized = DefinedName(
+      name: validatedName,
+      range: definedName.range,
+      scopeSheetId: definedName.scopeSheetId,
+      targetSheetId: definedName.targetSheetId,
+      description: definedName.description.trim(),
+    );
+    if (index >= 0) {
+      _definedNames[index] = normalized;
+    } else {
+      _definedNames.add(normalized);
+    }
+  }
+
+  DefinedName? getDefinedName(String name, {String? scopeSheetId}) {
+    final normalized = name.trim().toLowerCase();
+    if (scopeSheetId != null) {
+      for (final definedName in _definedNames) {
+        if (definedName.scopeSheetId == scopeSheetId &&
+            definedName.name.toLowerCase() == normalized) {
+          return definedName;
+        }
+      }
+    }
+    for (final definedName in _definedNames) {
+      if (definedName.scopeSheetId == null &&
+          definedName.name.toLowerCase() == normalized) {
+        return definedName;
+      }
+    }
+    return null;
+  }
+
+  bool removeDefinedName(String name, {String? scopeSheetId}) {
+    final before = _definedNames.length;
+    _definedNames.removeWhere(
+      (definedName) =>
+          definedName.name.toLowerCase() == name.trim().toLowerCase() &&
+          definedName.scopeSheetId == scopeSheetId,
+    );
+    return _definedNames.length != before;
+  }
 
   /// Generates a unique default sheet name (`"Sheet1"`, `"Sheet2"`, etc.).
   String _generateDefaultSheetName() {
